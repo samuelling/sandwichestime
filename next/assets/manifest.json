@@ -1,0 +1,260 @@
+{
+ "license": "CC0 1.0 \u2014 Poly Haven (polyhaven.com)",
+ "models": {
+  "food_apple_01": {
+   "file": "models/food_apple_01/food_apple_01_1k.gltf",
+   "name": "Food Apple 01",
+   "authors": [
+    "Oliver Harries"
+   ],
+   "bytes": 473812
+  },
+  "bananas": {
+   "file": "models/bananas/bananas_1k.gltf",
+   "name": "Bananas",
+   "authors": [
+    "Alexander Shulha"
+   ],
+   "bytes": 2479500
+  },
+  "lemon": {
+   "file": "models/lemon/lemon_1k.gltf",
+   "name": "Lemon",
+   "authors": [
+    "Kuutti Siitonen"
+   ],
+   "bytes": 1851844
+  },
+  "yellow_onion": {
+   "file": "models/yellow_onion/yellow_onion_1k.gltf",
+   "name": "Yellow Onion",
+   "authors": [
+    "Kuutti Siitonen"
+   ],
+   "bytes": 1805401
+  },
+  "food_avocado_01": {
+   "file": "models/food_avocado_01/food_avocado_01_1k.gltf",
+   "name": "Food Avocado 01",
+   "authors": [
+    "Oliver Harries"
+   ],
+   "bytes": 585169
+  },
+  "croissant": {
+   "file": "models/croissant/croissant_1k.gltf",
+   "name": "Croissant",
+   "authors": [
+    "Greg Zaal",
+    "Dario Barresi"
+   ],
+   "bytes": 2098773
+  },
+  "hamburger_buns": {
+   "file": "models/hamburger_buns/hamburger_buns_1k.gltf",
+   "name": "Hamburger Buns",
+   "authors": [
+    "Alexander Shulha"
+   ],
+   "bytes": 2312847
+  },
+  "food_kiwi_01": {
+   "file": "models/food_kiwi_01/food_kiwi_01_1k.gltf",
+   "name": "Food Kiwi 01",
+   "authors": [
+    "Oliver Harries"
+   ],
+   "bytes": 794646
+  },
+  "food_lime_01": {
+   "file": "models/food_lime_01/food_lime_01_1k.gltf",
+   "name": "Food Lime 01",
+   "authors": [
+    "Oliver Harries"
+   ],
+   "bytes": 579302
+  },
+  "sweet_potato": {
+   "file": "models/sweet_potato/sweet_potato_1k.gltf",
+   "name": "Sweet Potato",
+   "authors": [
+    "Jan Martens"
+   ],
+   "bytes": 1769475
+  },
+  "food_pomegranate_01": {
+   "file": "models/food_pomegranate_01/food_pomegranate_01_1k.gltf",
+   "name": "Food Pomegranate 01",
+   "authors": [
+    "Oliver Harries"
+   ],
+   "bytes": 610846
+  },
+  "food_pears_asian_01": {
+   "file": "models/food_pears_asian_01/food_pears_asian_01_1k.gltf",
+   "name": "Pears Asian 01",
+   "authors": [
+    "Amal Kumar"
+   ],
+   "bytes": 1724117
+  },
+  "food_ginger_01": {
+   "file": "models/food_ginger_01/food_ginger_01_1k.gltf",
+   "name": "Food Ginger 01",
+   "authors": [
+    "Oliver Harries"
+   ],
+   "bytes": 586792
+  },
+  "food_lychee_01": {
+   "file": "models/food_lychee_01/food_lychee_01_1k.gltf",
+   "name": "Food Lychee 01",
+   "authors": [
+    "Oliver Harries"
+   ],
+   "bytes": 771793
+  },
+  "carrot_cake": {
+   "file": "models/carrot_cake/carrot_cake_1k.gltf",
+   "name": "Carrot Cake",
+   "authors": [
+    "Greg Zaal",
+    "James Ray Cock"
+   ],
+   "bytes": 3362843
+  },
+  "wooden_cutting_board": {
+   "file": "models/wooden_cutting_board/wooden_cutting_board_1k.gltf",
+   "name": "Wooden Cutting Board",
+   "authors": [
+    "Kuutti Siitonen"
+   ],
+   "bytes": 1965772
+  },
+  "wooden_bowl_01": {
+   "file": "models/wooden_bowl_01/wooden_bowl_01_1k.gltf",
+   "name": "Wooden Bowl 01",
+   "authors": [
+    "Oliver Harries"
+   ],
+   "bytes": 1823237
+  },
+  "wooden_spoon": {
+   "file": "models/wooden_spoon/wooden_spoon_1k.gltf",
+   "name": "Wooden Spoon",
+   "authors": [
+    "Ronnie Barter"
+   ],
+   "bytes": 1974577
+  },
+  "jug_01": {
+   "file": "models/jug_01/jug_01_1k.gltf",
+   "name": "Jug 01",
+   "authors": [
+    "Kuutti Siitonen"
+   ],
+   "bytes": 1227735
+  },
+  "tea_set_01": {
+   "file": "models/tea_set_01/tea_set_01_1k.gltf",
+   "name": "Tea Set 01",
+   "authors": [
+    "James Ray Cock",
+    "Rico Cilliers",
+    "Jurita Burger"
+   ],
+   "bytes": 2282591
+  },
+  "vintage_electric_kettle": {
+   "file": "models/vintage_electric_kettle/vintage_electric_kettle_1k.gltf",
+   "name": "Vintage Electric Kettle",
+   "authors": [
+    "SV Garip"
+   ],
+   "bytes": 2387109
+  },
+  "wine_bottles_01": {
+   "file": "models/wine_bottles_01/wine_bottles_01_1k.gltf",
+   "name": "Wine Bottles 01",
+   "authors": [
+    "Rico Cilliers",
+    "Jurita Burger"
+   ],
+   "bytes": 3909317
+  },
+  "wicker_basket_01": {
+   "file": "models/wicker_basket_01/wicker_basket_01_1k.gltf",
+   "name": "Wicker Basket 01",
+   "authors": [
+    "Kuutti Siitonen"
+   ],
+   "bytes": 2730151
+  },
+  "multi_cleaner_bottle": {
+   "file": "models/multi_cleaner_bottle/multi_cleaner_bottle_1k.gltf",
+   "name": "Multi Cleaner Bottle",
+   "authors": [
+    "James Ray Cock"
+   ],
+   "bytes": 1380294
+  },
+  "ceramic_vase_01": {
+   "file": "models/ceramic_vase_01/ceramic_vase_01_1k.gltf",
+   "name": "Ceramic Vase 01",
+   "authors": [
+    "James Ray Cock"
+   ],
+   "bytes": 418457
+  },
+  "pot_enamel_01": {
+   "file": "models/pot_enamel_01/pot_enamel_01_1k.gltf",
+   "name": "Pot Enamel 01",
+   "authors": [
+    "Kuutti Siitonen"
+   ],
+   "bytes": 1744727
+  },
+  "brass_pan_01": {
+   "file": "models/brass_pan_01/brass_pan_01_1k.gltf",
+   "name": "Brass Pan 01",
+   "authors": [
+    "Rico Cilliers"
+   ],
+   "bytes": 1615932
+  },
+  "wooden_bowl_02": {
+   "file": "models/wooden_bowl_02/wooden_bowl_02_1k.gltf",
+   "name": "Wooden Bowl 02",
+   "authors": [
+    "Kuutti Siitonen"
+   ],
+   "bytes": 2511366
+  },
+  "carved_wooden_plate": {
+   "file": "models/carved_wooden_plate/carved_wooden_plate_1k.gltf",
+   "name": "Carved Wooden Plate",
+   "authors": [
+    "Jan Martens"
+   ],
+   "bytes": 1564238
+  },
+  "russian_food_cans_01": {
+   "file": "models/russian_food_cans_01/russian_food_cans_01_1k.gltf",
+   "name": "Russian Food Cans 01",
+   "authors": [
+    "Kosan Aziz"
+   ],
+   "bytes": 1501900
+  },
+  "potted_plant_04": {
+   "file": "models/potted_plant_04/potted_plant_04_1k.gltf",
+   "name": "Potted Plant 04",
+   "authors": [
+    "James Ray Cock"
+   ],
+   "bytes": 2122625
+  }
+ },
+ "textures": {},
+ "hdri": {}
+}

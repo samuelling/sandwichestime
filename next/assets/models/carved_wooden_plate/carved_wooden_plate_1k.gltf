@@ -1,0 +1,240 @@
+{
+  "asset": {
+    "generator": "glTF-Transform v4.5.1",
+    "version": "2.0"
+  },
+  "accessors": [
+    {
+      "type": "SCALAR",
+      "componentType": 5123,
+      "count": 6336,
+      "normalized": false,
+      "byteOffset": 0,
+      "bufferView": 0
+    },
+    {
+      "type": "VEC3",
+      "componentType": 5122,
+      "count": 1234,
+      "max": [
+        32767,
+        4592,
+        32399
+      ],
+      "min": [
+        -32767,
+        -4592,
+        -32399
+      ],
+      "normalized": true,
+      "byteOffset": 0,
+      "bufferView": 1
+    },
+    {
+      "type": "VEC3",
+      "componentType": 5122,
+      "count": 1234,
+      "normalized": true,
+      "byteOffset": 0,
+      "bufferView": 2
+    },
+    {
+      "type": "VEC2",
+      "componentType": 5123,
+      "count": 1234,
+      "normalized": true,
+      "byteOffset": 0,
+      "bufferView": 3
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 1,
+      "byteOffset": 0,
+      "byteLength": 12672,
+      "target": 34963,
+      "extensions": {
+        "EXT_meshopt_compression": {
+          "buffer": 0,
+          "byteOffset": 0,
+          "byteLength": 2406,
+          "mode": "TRIANGLES",
+          "byteStride": 2,
+          "count": 6336
+        }
+      }
+    },
+    {
+      "buffer": 1,
+      "byteOffset": 12672,
+      "byteLength": 9872,
+      "target": 34962,
+      "byteStride": 8,
+      "extensions": {
+        "EXT_meshopt_compression": {
+          "buffer": 0,
+          "byteOffset": 2408,
+          "byteLength": 6546,
+          "mode": "ATTRIBUTES",
+          "byteStride": 8,
+          "count": 1234
+        }
+      }
+    },
+    {
+      "buffer": 1,
+      "byteOffset": 22544,
+      "byteLength": 9872,
+      "target": 34962,
+      "byteStride": 8,
+      "extensions": {
+        "EXT_meshopt_compression": {
+          "buffer": 0,
+          "byteOffset": 8956,
+          "byteLength": 6952,
+          "mode": "ATTRIBUTES",
+          "byteStride": 8,
+          "count": 1234
+        }
+      }
+    },
+    {
+      "buffer": 1,
+      "byteOffset": 32416,
+      "byteLength": 4936,
+      "target": 34962,
+      "byteStride": 4,
+      "extensions": {
+        "EXT_meshopt_compression": {
+          "buffer": 0,
+          "byteOffset": 15908,
+          "byteLength": 4371,
+          "mode": "ATTRIBUTES",
+          "byteStride": 4,
+          "count": 1234
+        }
+      }
+    }
+  ],
+  "samplers": [
+    {
+      "magFilter": 9729,
+      "minFilter": 9987,
+      "wrapS": 10497,
+      "wrapT": 10497
+    }
+  ],
+  "textures": [
+    {
+      "source": 1,
+      "sampler": 0
+    },
+    {
+      "source": 0,
+      "sampler": 0
+    },
+    {
+      "source": 2,
+      "sampler": 0
+    }
+  ],
+  "images": [
+    {
+      "name": "carved_wooden_plate_nor_gl",
+      "mimeType": "image/jpeg",
+      "uri": "textures/carved_wooden_plate_nor_gl_1k.jpg"
+    },
+    {
+      "name": "carved_wooden_plate_diff",
+      "mimeType": "image/jpeg",
+      "uri": "textures/carved_wooden_plate_diff_1k.jpg"
+    },
+    {
+      "name": "carved_wooden_plate_rough",
+      "mimeType": "image/jpeg",
+      "uri": "textures/carved_wooden_plate_arm_1k.jpg"
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "carved_wooden_plate.bin",
+      "byteLength": 20280
+    },
+    {
+      "byteLength": 37352,
+      "extensions": {
+        "EXT_meshopt_compression": {
+          "fallback": true
+        }
+      }
+    }
+  ],
+  "materials": [
+    {
+      "name": "carved_wooden_plate",
+      "doubleSided": true,
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 2
+        }
+      },
+      "normalTexture": {
+        "index": 1
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "name": "Circle.002",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 1,
+            "NORMAL": 2,
+            "TEXCOORD_0": 3
+          },
+          "mode": 4,
+          "material": 0,
+          "indices": 0
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "carved_wooden_plate",
+      "translation": [
+        -0.001568123698234558,
+        0.017199955531395972,
+        -0.00769197940826416
+      ],
+      "scale": [
+        0.13591545820236206,
+        0.13591545820236206,
+        0.13591545820236206
+      ],
+      "mesh": 0
+    }
+  ],
+  "scenes": [
+    {
+      "name": "Scene",
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "scene": 0,
+  "extensionsUsed": [
+    "EXT_meshopt_compression",
+    "KHR_mesh_quantization"
+  ],
+  "extensionsRequired": [
+    "EXT_meshopt_compression",
+    "KHR_mesh_quantization"
+  ]
+}
