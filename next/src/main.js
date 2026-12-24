@@ -88,15 +88,16 @@ async function start(cfg) {
   const world = new World(scene);
   window.__sandwich = { get headTracker() { return headTracker; }, get view() { return view; }, get movers() { return movers; }, world, scene, camera, renderer, cfg };
 
+  const took = {}; let lap_ = performance.now(); const lap = k => { const t = performance.now(); took[k] = Math.round(t - lap_); lap_ = t; };      // ms per step of the start, for the log
   const [manifest, taskDef] = await Promise.all([fetch('assets/manifest.json').then(r => r.json()), fetch('task/sandwich_task.json').then(r => r.json())]);
   const tone = cfg.handtone || 'tone3', armsHere = loadArms('assets/', tone); armsHere.catch(() => {});
-  const house = await House.load(renderer, 'assets/house/', { plain: cfg.room === 'plain' }); scene.environment = house.env; const kitchen = buildHouse(world, house), room = { detail: cfg.room === 'plain' ? 'plain' : 'full', placements: house.placements() };
-  const things = await Things.load(house.pictures, house.base), L = await buildLayout(world, kitchen, things, manifest, cfg);
+  const house = await House.load(renderer, 'assets/house/', { plain: cfg.room === 'plain' }); scene.environment = house.env; const kitchen = buildHouse(world, house), room = { detail: cfg.room === 'plain' ? 'plain' : 'full', placements: house.placements() }; lap('house');
+  const things = await Things.load(house.pictures, house.base), L = await buildLayout(world, kitchen, things, manifest, cfg); lap('things');
   clearTimeout(slow);
 
   // hands
   const hands = [new Hand('L'), new Hand('R')];
-  await armsHere.catch(() => {}); const rigs = hands.map(h => new HandRig(scene, h.side, { tone, pictures: house.pictures })); await Promise.all(rigs.map(r => r.loading));
+  await armsHere.catch(() => {}); const rigs = hands.map(h => new HandRig(scene, h.side, { tone, pictures: house.pictures })); await Promise.all(rigs.map(r => r.loading)); lap('hands');
   const manip = new Manipulator(world, L.task, cfg, taskDef);
   const body = new Body(); body.applyToCamera(camera);
 
@@ -170,11 +171,13 @@ async function start(cfg) {
     if (vision) vision.paused = true; loadEl.querySelector('.t').textContent = 'Setting up the picture…'; loading.progress(1, 1, 'Trying out the graphics…');
     try {
       view = new View(renderer, scene, camera, movers, { rich: cfg.quality, top: dots }); if (cfg.input === 'webcam') Object.assign(view, { share: 0.6, hands: () => vision.stats?.total }); movers.update(false);
+      lap('controls'); await view.prepare((n, all) => loading.progress(n, all, `Preparing the graphics: ${n} of ${all}`)); lap('shaders'); loading.progress(1, 1, 'Trying out the graphics…');
       meta.picture = params.get('pr') ? { pixelRatio: dots } : await view.tune(cfg.input === 'webcam' ? 7 : 12); if (params.get('pr')) view.render(false);
       if (!view.works()) plainly('the picture stayed black');
     } catch (err) { plainly(err.message); }
-    if (vision) vision.paused = false;
+    if (vision) vision.paused = false; lap('picture');
   }
+  meta.loading = took;
   addEventListener('resize', () => { fitCamera(); if (view) view.size(); else renderer.setSize(innerWidth, innerHeight); });
 
   // ---- HUD ----

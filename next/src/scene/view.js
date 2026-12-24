@@ -137,16 +137,14 @@ const PASTLAMPS = `uniform highp sampler2D tSky, tSide, tStrip; uniform mat4 uSk
 // lowest height, and the highest.) From that, how much of the light from all around still reaches the worktop at each place: for a dozen
 // directions, which part of the way from the horizon up to the zenith is taken. A point next to a pear is under it, too, which no
 // look from where the eyes are would tell. The three lamps are looked for from there, as well, so that a thin thing has a sharp
-// shadow however few pixels the picture has. WALL: the upper half of the picture does the same for the wall behind (lamps only).
+// shadow however few pixels the picture has. The upper half of the picture does the same for the wall behind (lamps only).
 const OVER_V = SHAPE('vH = P.y - uTop; gl_Position = vec4( ( P.xz - hOver.xy ) / hOver.zw, 0.0, 1.0 );', 'varying float vH; uniform float uTop; uniform vec4 hOver;');
 const OVER_F = 'varying float vH; void main() { if ( vH < - 0.01 || vH > 0.4 ) discard; float h = max( vH, 0.0 ); gl_FragColor = vec4( 0.5 - h, h, 0.0, 1.0 ); }';
 const UNDER = `uniform highp sampler2D tOver; uniform vec4 hOver, hWall; uniform float uTop;
   ${PASTLAMPS}
   void main() {
     ivec2 c = ivec2( gl_FragCoord.xy ), top = textureSize( tOver, 0 ) - 1;
-    #ifdef WALL
-      if ( c.y > top.y ) { vec2 q = ( gl_FragCoord.xy - vec2( 0.0, top.y + 1 ) ) / vec2( top + 1 ) * 2.0 - 1.0; vec3 P = vec3( hWall.xy + q * hWall.zw, WALL ); float a = float( ( c.x & 1 ) + 2 * ( c.y & 1 ) ) * 1.5707963; gl_FragColor = vec4( window( 0, uSkyAt, P, uWide.x, a, 0.002 ), window( 1, uSideAt, P, uWide.y, a, 0.002 ), strip( P, a, 0.002 ), 1.0 ); return; }
-    #endif
+    if ( c.y > top.y ) { vec2 q = ( gl_FragCoord.xy - vec2( 0.0, top.y + 1 ) ) / vec2( top + 1 ) * 2.0 - 1.0; vec3 P = vec3( hWall.xy + q * hWall.zw, - 0.606 ); float a = float( ( c.x & 1 ) + 2 * ( c.y & 1 ) ) * 1.5707963; gl_FragColor = vec4( window( 0, uSkyAt, P, uWide.x, a, 0.002 ), window( 1, uSideAt, P, uWide.y, a, 0.002 ), strip( P, a, 0.002 ), 1.0 ); return; }
     vec2 step_ = vec2( top + 1 ) / ( 2.0 * hOver.zw ); float turn = ( float( c.x & 1 ) + 2.0 * float( c.y & 1 ) + 0.5 ) / 4.0, dark = 0.0; vec4 here = texelFetch( tOver, c, 0 );
     for ( int i = 0; i < AROUND; i ++ ) {
       float a = ( float( i ) + turn ) * 6.2831853 / float( AROUND ), lo = 1.0, hi = 0.0, gap = 0.0, p0 = 1.0, q0 = 1.0, r0 = 0.0012; vec2 w = vec2( cos( a ), sin( a ) ) * step_; vec4 was = here;
@@ -169,14 +167,16 @@ const SUN_V = SHAPE('gl_Position = uSee * P;', 'uniform mat4 uSee;'), SUN_F = 'v
 // How much of the light reaches a point past what moves, for every second pixel in x and y. Red, green, blue: the sky in the
 // window over the sink, the sky in the side window, the strip under the shelf; alpha: the light from all around, within RADIUS.
 // Which samples are taken changes from pixel to pixel in a 4 x 4 pattern, which SMOOTH averages out without crossing edges.
-const PAST = `uniform highp sampler2D tNear; uniform vec2 uHalf; uniform vec3 uCam; uniform mat4 uView;      // uCam: 1 / projection x, y, far
+const PAST = `uniform highp sampler2D tNear; uniform vec2 uHalf; uniform vec3 uCam; uniform mat4 uView; uniform vec4 hOver, hWall;      // uCam: 1 / projection x, y, far
   #define RADIUS 0.12
   vec4 near( ivec2 p ) { return texelFetch( tNear, clamp( p, ivec2( 0 ), ivec2( uHalf ) - 1 ), 0 ); }
   vec3 place( vec2 px, float z ) { return vec3( ( px / uHalf * 2.0 - 1.0 ) * uCam.xy * z, - z ); }
   ${PASTLAMPS}
   void main() {
     ivec2 c = ivec2( gl_FragCoord.xy ); vec4 h = near( c ); float z = h.r, me = h.g; if ( z <= 0.0 || z > 6.0 ) { gl_FragColor = vec4( 1.0 ); return; }
-    vec2 pc = vec2( c ) + 0.5; vec3 P = place( pc, z ), V = normalize( - P ), N = vec3( h.ba, sqrt( max( 0.0, 1.0 - dot( h.ba, h.ba ) ) ) );
+    vec2 pc = vec2( c ) + 0.5; vec3 P = place( pc, z ), V = normalize( - P ), N = vec3( h.ba, sqrt( max( 0.0, 1.0 - dot( h.ba, h.ba ) ) ) ), W = ( P - uView[ 3 ].xyz ) * mat3( uView ), G = N * mat3( uView );
+    // (the worktop and the wall behind it have shadows of their own: UNDER)
+    if ( me < 0.5 && ( G.y > 0.9 && abs( W.y - 0.91 ) < 0.004 && all( lessThan( abs( W.xz - hOver.xy ), 0.93 * hOver.zw ) ) || G.z > 0.9 && W.z < - 0.592 && all( lessThan( abs( W.xy - hWall.xy ), 0.93 * hWall.zw ) ) ) ) { gl_FragColor = vec4( 1.0 ); return; }
     ivec2 k = c & 3; float turn = float( ( ( ( k.x + k.y ) & 3 ) << 2 ) + ( k.x & 3 ) ) / 16.0, shift = float( ( k.y - k.x ) & 3 ) * 0.25 + 0.125, seen = 0.0, reach = min( RADIUS / ( z * uCam.y * 2.0 ) * uHalf.y, 0.3 * uHalf.y );
     // around: two slices through the point, five steps to either side. What stands still has hidden each other already in the light that was worked out beforehand.
     if ( reach < 2.0 ) seen = 2.0; else for ( int s = 0; s < 2; s ++ ) {
@@ -189,7 +189,7 @@ const PAST = `uniform highp sampler2D tNear; uniform vec2 uHalf; uniform vec3 uC
       }
       float H0 = - acos( clamp( h1, -1.0, 1.0 ) ), H1 = acos( clamp( h0, -1.0, 1.0 ) ), sn = sin( n ); seen += len * ( 2.0 * cn + 2.0 * ( H0 + H1 ) * sn - cos( 2.0 * H0 - n ) - cos( 2.0 * H1 - n ) ) * 0.25;
     }
-    vec3 W = ( P - uView[ 3 ].xyz ) * mat3( uView ), G = N * mat3( uView ); W += G * mix( 0.0006, 0.004, me ); float a = turn * 6.2831853, bias = mix( 0.0012, 0.007, me );
+    W += G * mix( 0.0006, 0.004, me ); float a = turn * 6.2831853, bias = mix( 0.0012, 0.007, me );
     gl_FragColor = vec4( window( 0, uSkyAt, W, uWide.x, a, bias ), window( 1, uSideAt, W, uWide.y, a, bias ), strip( W, a, bias ), clamp( seen * 0.5, 0.0, 1.0 ) );
   }`;
 const SMOOTH = `uniform sampler2D tPast; uniform highp sampler2D tNear; uniform vec2 uHalf;
@@ -235,10 +235,10 @@ export class Lamps {
     this.lamps = [window_(0, sky, [0.0, 0.93, -0.12], 96, 0.36), window_(1, side, [0.05, 0.98, -0.25], 50, 0.40), { ...place(2), m: shape({ uKind: v(1), uSee: v(new THREE.Matrix4()), uLine: v(line) }) }]; this.line = line; this.wide = new THREE.Vector3(this.lamps[0].wide, this.lamps[1].wide, 0.465 / 1.35);
     LIGHT.hLampSee.value = [this.lamps[0].at, this.lamps[1].at]; LIGHT.hLampLine.value.copy(line); LIGHT.hLampWide.value.copy(this.wide); this.sunMaps(together ? 1024 : 2048);
     // the look from above, and what follows from it
-    const w = together ? 432 : 864, h = together ? 134 : 268, [A, B, C] = this.lamps, u = { uTop: v(0.91), hOver: LIGHT.hOver, hWall: LIGHT.hWall, tOver: v(null), tSky: v(A.rt.texture), tSide: v(B.rt.texture), tStrip: v(C.rt.texture), uSkyAt: v(A.at), uSideAt: v(B.at), uLine: v(line), uWide: v(this.wide) }, pic = (format, filter, parts = 1) => new THREE.WebGLRenderTarget(w, h * parts, { type: format === THREE.RGFormat ? THREE.HalfFloatType : THREE.UnsignedByteType, format, minFilter: filter, magFilter: filter, depthBuffer: false });
-    this.over = { rt: pic(THREE.RGFormat, THREE.NearestFilter), m: new THREE.ShaderMaterial({ vertexShader: OVER_V, fragmentShader: OVER_F, uniforms: u, side: THREE.DoubleSide, toneMapped: false, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }) }; this.over.rt.bare = true;
-    this.under = pic(THREE.RGBAFormat, THREE.LinearFilter, together ? 2 : 1); LIGHT.hWall.value.set(-0.1, 1.23, 1.35, together ? 0.32 : 0); u.tOver.value = this.over.rt.texture; LIGHT.hUnder.value = this.under.texture;
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)); this.sheet = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: u, defines: together ? { AROUND: 7, OUT: 8, LOOK: 8, TAKE: 10, TILES: '', WALL: '-0.606' } : { AROUND: 11, OUT: 9, LOOK: 12, TAKE: 12 }, vertexShader: VERT, fragmentShader: UNDER, depthTest: false, depthWrite: false, toneMapped: false })); this.sheet.frustumCulled = false; this.flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const w = together ? 432 : 704, h = together ? 134 : 220, [A, B, C] = this.lamps, u = { uTop: v(0.91), hOver: LIGHT.hOver, hWall: LIGHT.hWall, tOver: v(null), tSky: v(A.rt.texture), tSide: v(B.rt.texture), tStrip: v(C.rt.texture), uSkyAt: v(A.at), uSideAt: v(B.at), uLine: v(line), uWide: v(this.wide) }, pic = (format, filter, parts) => new THREE.WebGLRenderTarget(w, h * parts, { type: format === THREE.RGFormat ? THREE.HalfFloatType : THREE.UnsignedByteType, format, minFilter: filter, magFilter: filter, depthBuffer: false });
+    this.over = { rt: pic(THREE.RGFormat, THREE.NearestFilter, 1), m: new THREE.ShaderMaterial({ vertexShader: OVER_V, fragmentShader: OVER_F, uniforms: u, side: THREE.DoubleSide, toneMapped: false, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }) }; this.over.rt.bare = true;
+    this.under = pic(THREE.RGBAFormat, THREE.LinearFilter, 2); LIGHT.hWall.value.set(-0.1, 1.23, 1.35, 0.32); u.tOver.value = this.over.rt.texture; LIGHT.hUnder.value = this.under.texture;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)); this.sheet = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: u, defines: together ? { AROUND: 7, OUT: 8, LOOK: 8, TAKE: 10, TILES: '' } : { AROUND: 10, OUT: 8, LOOK: 10, TAKE: 11 }, vertexShader: VERT, fragmentShader: UNDER, depthTest: false, depthWrite: false, toneMapped: false })); this.sheet.frustumCulled = false; this.flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   }
   // before a picture, when something has moved
   light() { const { r } = this, xr = r.xr.enabled, was = r.getRenderTarget(); r.xr.enabled = false; for (const L of this.lamps) this.shapes(L, SHADOW); this.shapes(this.sunMoves, SHADOW); this.shapes(this.over, SHADOW); r.setRenderTarget(this.under); r.render(this.sheet, this.flat); r.xr.enabled = xr; r.setRenderTarget(was); }
@@ -269,7 +269,7 @@ export class View extends Lamps {
     super(renderer, scene, { n: rich ? 768 : 512, together: !rich });
     Object.assign(this, { r: renderer, scene, camera, movers, rich, top, ratio: renderer.getPixelRatio(), ms: null, T: [], ticks: [], every: 1 }); const gl = renderer.getContext();
     this.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'); this.asked = []; this.idle = []; this.n = 0; const v = x => ({ value: x }), half = THREE.HalfFloatType;
-    const u = this.u = { tColor: v(null), tGlow: v(null), tNear: v(null), tPast: v(null), tFrom: v(null), tBase: v(null), tSky: v(null), tSide: v(null), tStrip: v(null), uFull: v(new THREE.Vector2()), uHalf: v(new THREE.Vector2()), uCam: v(new THREE.Vector3()), uView: v(new THREE.Matrix4()), uSkyAt: v(new THREE.Matrix4()), uSideAt: v(new THREE.Matrix4()), uLine: v(new THREE.Vector4()), uWide: v(new THREE.Vector3()), uGlow: v(0.045), uTo: v(new THREE.Vector2()), uStep: v(new THREE.Vector2()), hCurve: LIGHT.hCurve, hCurveIn: LIGHT.hCurveIn, hExposure: LIGHT.hExposure };
+    const u = this.u = { tColor: v(null), tGlow: v(null), tNear: v(null), tPast: v(null), tFrom: v(null), tBase: v(null), tSky: v(null), tSide: v(null), tStrip: v(null), uFull: v(new THREE.Vector2()), uHalf: v(new THREE.Vector2()), uCam: v(new THREE.Vector3()), uView: v(new THREE.Matrix4()), uSkyAt: v(new THREE.Matrix4()), uSideAt: v(new THREE.Matrix4()), uLine: v(new THREE.Vector4()), uWide: v(new THREE.Vector3()), hOver: LIGHT.hOver, hWall: LIGHT.hWall, uGlow: v(0.045), uTo: v(new THREE.Vector2()), uStep: v(new THREE.Vector2()), hCurve: LIGHT.hCurve, hCurveIn: LIGHT.hCurveIn, hExposure: LIGHT.hExposure };
     const mat = (fragmentShader, o = {}) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: VERT, fragmentShader, depthTest: false, depthWrite: false, toneMapped: false, ...o });
     this.m = { past: mat(PAST, { defines: { LOOK: 10, TAKE: 12 } }), smooth: mat(SMOOTH), finish: mat(FINISH, { defines: rich ? { GLOW: '' } : {} }), small: mat(SMALL), down: mat(DOWN), up: mat(UP) };
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)); this.quad = new THREE.Mesh(g, this.m.finish); this.quad.frustumCulled = false; this.eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -309,6 +309,16 @@ export class View extends Lamps {
   }
   // the picture just drawn, small (for the saliency map): averaged, before the film curve, as it always was for this
   small(to) { this.u.uTo.value.set(to.width, to.height); const was = this.r.getRenderTarget(); this.pass(this.m.small, to); this.r.setRenderTarget(was); }
+  // Every shader, asked for at once: browsers translate several at a time, as long as nobody waits for one of them. Otherwise the first
+  // picture would take as long as all of them one after the other. say(ready, all): how far it is
+  async prepare(say = () => {}) {
+    const { r, scene, camera, m } = this, gl = r.getContext(), some = k => { let o = null; scene.traverse(q => { if (!o && k(q)) o = q; }); return o; }, was = r.getRenderTarget();
+    const as = (o, mat) => { const own = o.material; o.material = mat; try { r.compile(o, camera, scene); } finally { o.material = own; } }, kinds = [this.movers.batch, some(o => o.isSkinnedMesh), some(o => o.isMesh && o.userData.house), some(o => o.isInstancedMesh)].filter(Boolean);
+    r.setRenderTarget(this.rt); r.compile(scene, camera); for (const mat of [this.near, this.lamps[0].m, this.sunMoves.m, this.over.m]) for (const o of kinds) as(o, mat); as(this.sheet, this.sheet.material); for (const k in m) if (k !== 'finish') as(this.quad, m[k]);
+    r.setRenderTarget(null); as(this.quad, m.finish); r.setRenderTarget(was);
+    const ext = gl.getExtension('KHR_parallel_shader_compile'), all = r.info.programs.slice(); if (!ext) return;
+    for (let k = 0; k < 2000; k++) { const n = all.filter(p => gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR)).length; say(n, all.length); if (n === all.length) return; await new Promise(ok => setTimeout(ok, 30)); }
+  }
   // Does it draw at all? A driver that cannot draw into the half-float picture does not say so but leaves it black.
   works() { if (!this.drawn) this.render(false); const t = new THREE.WebGLRenderTarget(32, 18), px = new Uint8Array(32 * 18 * 4); this.small(t); this.r.readRenderTargetPixels(t, 0, 0, 32, 18, px); t.dispose(); let s = 0; for (let i = 0; i < px.length; i += 4) s += px[i] + px[i + 1] + px[i + 2]; return s / (32 * 18 * 3) > 4; }
 

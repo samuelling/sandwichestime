@@ -25,7 +25,7 @@ export const LIGHT = {
   hSeen: { value: WHITE }, hNear: { value: BLACK }, hScreen: { value: new THREE.Vector4(1, 1, 0, 0) },      // half the picture's size; is there an `hSeen` for this picture?
   hLampSee: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, hLampLine: { value: new THREE.Vector4() }, hLampWide: { value: new THREE.Vector3() },      // how the lamps' own pictures of what moves were taken
   hUnder: { value: WHITE }, hOver: { value: new THREE.Vector4(-0.1, -0.24, 1.35, 0.42) },                  // what reaches the worktop between the things on it: the picture; its middle and half its size (x, z)
-  hWall: { value: new THREE.Vector4(0, 0, 1, 0) },                                                          // the same for the wall behind (x, y), in the upper half of that picture, where there is one (w > 0)
+  hWall: { value: new THREE.Vector4(0, 0, 1, 0) },                                                          // the same for the wall behind (x, y), in the upper half of that picture
   hBelow: { value: BLACK }, hBelowOn: { value: 0 },                                                        // what the worktop mirrors (moving things only)
   hCurve: tex(), hCurveIn: { value: new THREE.Vector3(32, -10, 6.5) }, hExposure: { value: 1 },
 };
@@ -85,7 +85,7 @@ C.envmap_physical_pars_fragment = C.envmap_physical_pars_fragment.replace('#ifde
   vec3 hWorld( vec3 v ) { return ( v - viewMatrix[ 3 ].xyz ) * mat3( viewMatrix ); }
   // what reaches the worktop at xz past the things on it, of each lamp and (w) of the light from all around; and the wall at xy
   vec4 hSheet( vec2 q, float part ) {
-    vec2 size = vec2( textureSize( hUnder, 0 ) ), g = 0.5 / size, uv = q * 0.5 + 0.5, a = smoothstep( 1.0, 0.94, abs( q ) ); if ( hWall.w > 0.0 ) uv.y = 0.5 * ( clamp( uv.y, 2.0 / size.y, 1.0 - 2.0 / size.y ) + part );
+    vec2 size = vec2( textureSize( hUnder, 0 ) ), g = 0.5 / size, uv = q * 0.5 + 0.5, a = smoothstep( 1.0, 0.94, abs( q ) ); uv.y = 0.5 * ( clamp( uv.y, 2.0 / size.y, 1.0 - 2.0 / size.y ) + part );
     return mix( vec4( 1.0 ), 0.25 * ( texture2D( hUnder, uv + g ) + texture2D( hUnder, uv - g ) + texture2D( hUnder, uv + vec2( g.x, - g.y ) ) + texture2D( hUnder, uv - vec2( g.x, - g.y ) ) ), a.x * a.y );
   }
   vec4 hGround( vec2 xz ) { return hSheet( ( xz - hOver.xy ) / hOver.zw, 0.0 ); }
@@ -140,10 +140,12 @@ C.envmap_physical_pars_fragment = C.envmap_physical_pars_fragment.replace('#ifde
     if ( P.y < 0.3 || P.y > 1.75 || P.z > 1.2 || abs( P.x ) > 2.0 ) return vec4( 1.0 ); float a = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
     vec3 s = vec3( hWindow( hLampSee[ 0 ], P, hLampWide.x, a, 0.0 ), hWindow( hLampSee[ 1 ], P, hLampWide.y, a, 1.0 ), hStrip( P, a ) ); return vec4( s, 1.0 );
   }
-  // how much of the sky (window over the sink, side window), the shelf's lamp and all the rest is seen past things that move: from
-  // the half-size picture, taking those of the four nearest values that lie at the same depth
+  // How much of the sky (window over the sink, side window), the shelf's lamp and all the rest is seen past things that move: from
+  // the half-size picture, taking those of the four nearest values that lie at the same depth. (The wall behind the worktop has its own.)
   vec4 hPast( float z, vec3 P, vec3 G ) {
-    if ( hScreen.z < - 0.5 ) return hWall.w > 0.0 && P.z < - 0.59 && G.z > 0.9 ? hSheet( ( P.xy - hWall.xy ) / hWall.zw, 1.0 ) : hPastHere( P + G * 0.004 ); if ( hScreen.z < 0.5 ) return vec4( 1.0 ); vec2 p = gl_FragCoord.xy * 0.5 - 0.5, f = fract( p ); ivec2 b = ivec2( floor( p ) ), top = ivec2( hScreen.xy ) - 1; vec4 s = vec4( 0.0 ); float all = 0.0;
+    if ( abs( hScreen.z ) < 0.5 ) return vec4( 1.0 );
+    if ( G.z > 0.9 && P.z < - 0.592 ) { vec2 q = ( P.xy - hWall.xy ) / hWall.zw; if ( max( abs( q.x ), abs( q.y ) ) < 0.93 ) return hSheet( q, 1.0 ); }
+    if ( hScreen.z < - 0.5 ) return hPastHere( P + G * 0.004 ); vec2 p = gl_FragCoord.xy * 0.5 - 0.5, f = fract( p ); ivec2 b = ivec2( floor( p ) ), top = ivec2( hScreen.xy ) - 1; vec4 s = vec4( 0.0 ); float all = 0.0;
     for ( int i = 0; i < 4; i ++ ) { ivec2 o = ivec2( i & 1, i >> 1 ), c = clamp( b + o, ivec2( 0 ), top ); vec2 m = mix( 1.0 - f, f, vec2( o ) ); float w = ( m.x * m.y + 0.02 ) * max( 1e-3, 1.0 - abs( texelFetch( hNear, c, 0 ).r - z ) / ( 0.015 * z ) ); s += w * texelFetch( hSeen, c, 0 ); all += w; }
     return s / all;
   }
@@ -172,7 +174,7 @@ C.lights_fragment_maps = `
     if ( hInSun > 0.004 && hScreen.w > 0.5 ) hInSun *= hSun( hSunMoves, hSunAtMoves, hP + hG * ( 0.001 + 0.0045 * hSlant ), 2.4 * hSunStep.y, 1.0 );
   #endif
   #ifdef POLISHED
-    if ( hG.y > 0.9 && hScreen.w > 0.5 ) { vec2 q = abs( hP.xz - hOver.xy ) / hOver.zw; hV = mix( hV, hGround( hP.xz ), smoothstep( 1.0, 0.94, max( q.x, q.y ) ) ); }
+    if ( hG.y > 0.9 && hScreen.w > 0.5 ) { vec2 q = abs( hP.xz - hOver.xy ) / hOver.zw; if ( max( q.x, q.y ) < 0.93 ) hV = hGround( hP.xz ); }
   #endif
   // What hides the lamps hides some of the rest, too, which comes from the lit wall and the ceiling. And what stands in the way gives
   // back a little light itself (Jimenez et al. 2016, with the brightness of the things, not of what they stand on).
