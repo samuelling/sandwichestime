@@ -184,9 +184,40 @@ survive the actor turning round, every direction ends in something built.
   `apron`, …) and is listed in `layout.room` in the log, with `meta.room`
   recording `full` or `plain`. Nothing in the room can be picked up.
 * **Cost**: about 590,000 triangles in the scene with the full room against
-  300,000 with `room=plain`, and roughly 9% more draw calls. Frame rate has
-  been checked only in software rendering; `room=plain` is the fallback, and
-  the default on phones.
+  300,000 with `room=plain`, the default on phones.
+
+### Drawing it in time
+
+The graphics processor is shared: while the kitchen is being drawn, the networks
+that follow the hands wait. Inside the furnished room the hand tracker of v0.8 fell
+from 50 answers a second to about 5, each 0.4 s late. `scene/view.js` draws the same
+picture with much less work:
+
+* **Shadows.** Everything that casts one is copied once into a few batches, which
+  each lamp draws with one call, instead of some 300 objects one by one, for four
+  lamps, twice per picture. What can move is compared with its last pose first.
+* **Glass.** three.js draws the whole room a second time to have something to see
+  through the jars and the bread bag. Here glass looks at a copy of the picture,
+  taken when everything else has been drawn.
+* **Lamps.** A lamp that does not reach a point (outside its cone, behind the
+  surface, in shadow) is not worked out there. The room and the hall have eleven
+  lights; few of them reach any one point.
+* **Corners** (ambient occlusion) are darkened at half size, from the depths the
+  picture itself has left behind.
+* **Saliency.** The small copy for the saliency map is made from the picture on the
+  screen instead of drawing the scene again, and is read back without waiting.
+
+Like for like on a MacBook Pro (M6, window of 1512 × 851), one picture went from
+16.6 to 4.5 ms of graphics time, from 17.5 to 5.0 ms of script, and from 3,067 to
+264 draw calls.
+
+The picture gets as many pixels as this computer can draw in a fixed share of the
+time. That is tried out behind the loading screen and logged as `meta.picture`. If
+drawing later takes much longer, for several seconds, the picture gets a little
+smaller. If other work crowds the graphics processor while the webcam follows the
+hands, only every second or third screen refresh gets a picture, so that the kitchen
+takes at most 45% of the time. Both are undone when there is room again, and logged
+as `picture` events. `view=0` in the URL draws the plain three.js way.
 
 ## Hands
 
@@ -229,14 +260,20 @@ frame never holds up the kitchen):
 1. The fitted hands are moved ahead to the time the frame was taken.
 2. Each hand is cropped **where it is about to be**, and RTMPose (a second hand
    network) places 21 points in the crop. If the other hand intrudes it is
-   painted out.
+   painted out. All of this happens on the graphics processor (`direct.js`), and
+   both hands' answers come back together. Every trip to the graphics processor and
+   back waits for whatever else is being drawn; this way there is one per camera
+   frame instead of three.
 3. MediaPipe looks at the whole frame to find hands and tell left from right: when
    it is free and not both hands are followed well, or they are close together, or
    the finger network could not make out a hand; otherwise on every fourth frame. It
    takes two or three times as long as RTMPose, so it runs in a second worker and is
    not waited for. Its answer is used a frame or two later, compared with where the
    fitted hands were when its picture was taken and moved on by as much as they have
-   moved since.
+   moved since. It runs on the processor where that takes less than 45 ms; on the
+   graphics processor it rests after each answer for as long as the answer took,
+   unless hands are touching or crossing or one was lost a moment ago. The face
+   tracker (head tracking) takes turns with it.
 4. The hands are fitted to the points, and the grasp is read from them. Where the
    finger network has nothing to say about a hand, MediaPipe's points stand in. If
    the fit has meanwhile lost its hand (to the other one, when they cross), the hand
@@ -248,10 +285,11 @@ seen (DexYCB, four people) and is taken out.
 
 RTMPose needs WebGPU to be fast enough. A graphics processor that cannot run it
 properly returns zeros without any error, so at start-up it is first asked for a
-known answer, then timed. If the answer is wrong, if it takes more than 20 ms per
-hand, or if there is no WebGPU (older browsers, Safari before 26), MediaPipe's own
-points feed the same fit every frame, and the preview says "basic". The page also
-switches to that if the graphics processor stops answering on the way.
+known answer, then timed in turn with MediaPipe. If the answer is wrong, if both hands
+take more than 45 ms and half as long again as MediaPipe, or if there is no WebGPU
+(older browsers, Safari before 26), MediaPipe's own points feed the same fit every
+frame, and the preview says "basic". The page also switches to that if the graphics
+processor stops answering on the way.
 
 The answer describes the past: exposure, transfer and the networks typically take
 50 to 100 ms. The page (`present.js`) carries it forward to the present with the hand's
@@ -557,10 +595,10 @@ task did not have, so they are optional and recorded in `meta.aids`. Turn them
 off for sessions where gaze is the measure of interest, or treat them as a
 factor.
 
-## Known limitations (v0.8)
+## Known limitations (v0.9)
 
-* The full room nearly doubles the triangles drawn. It has not been timed
-  on real graphics hardware; use `room=plain` if the frame rate drops.
+* Drawing and tracking have been timed on one computer with a graphics processor
+  (a MacBook Pro, in Chrome). `room=plain` is there if yours cannot keep up.
 * Room furniture is scenery: it cannot be grasped or moved, and you cannot
   walk to it (the body moves along the counter only).
 * The view through both windows is a flat picture, so it does not shift

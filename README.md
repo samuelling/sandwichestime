@@ -46,7 +46,7 @@ See `docs/DESIGN.md` for the task model, the feature definitions and the known l
 index.html              landing page / setup
 src/                    browser app (ES modules, no build step)
   core/world.js         entities, supports, settling
-  scene/                kitchen shell, materials, procedural task props, seeded layouts
+  scene/                kitchen shell, materials, procedural task props, seeded layouts, and how it is all drawn (view.js)
   interact/             Hand model, manipulation, mouse / webcam / WebXR / autopilot inputs
   gaze/                 gaze sources, AOI hit-testing, fixation detection, ID buffer + saliency
   task/, log/, ui/      task monitor, session logger, end-of-trial report
@@ -62,11 +62,13 @@ examples/               autopilot reference sessions
 
 ## URL parameters
 
-Any setup field can be prefilled in the URL, for example `?participant=p07&condition=tidy&layout=stored&seed=12&input=webcam&gaze=webcam`. Add `&auto=1` to skip the form. With webcam hands, `&calib=full` forces the full calibration, `&calib=quick` only the hover check, and `&calib=off` skips it (the counter is then put under your hands where they first hover). `&camera=` picks a camera by part of its name, `&webcammap=upright` the older mapping, and `&points=off` leaves out the finger network. `&room=plain` leaves the furniture out of the room (the default on phones). `&fast=N` runs N fixed 1/60 s simulation steps per frame, for headless autopilot runs.
+Any setup field can be prefilled in the URL, for example `?participant=p07&condition=tidy&layout=stored&seed=12&input=webcam&gaze=webcam`. Add `&auto=1` to skip the form. With webcam hands, `&calib=full` forces the full calibration, `&calib=quick` only the hover check, and `&calib=off` skips it (the counter is then put under your hands where they first hover). `&camera=` picks a camera by part of its name, `&webcammap=upright` the older mapping, and `&points=off` leaves out the finger network. `&room=plain` leaves the furniture out of the room (the default on phones), `&pr=` fixes the number of screen pixels per CSS pixel, and `&view=0` draws the plain three.js way (for comparison). `&fast=N` runs N fixed 1/60 s simulation steps per frame, for headless autopilot runs.
 
 ## Loading and texture detail
 
 The default download is about 19 MB: meshopt-compressed geometry (6 MB), the standard texture set in `assets/lite/` (512 px props, 1k for the room and its furniture; 9 MB) and the libraries. With `room=plain` it is 14 MB. "High" texture detail in the setup form uses the 1k originals instead (about 60 MB more). A loading screen shows progress, and start-up or graphics failures are reported on screen rather than as a blank canvas.
+
+The picture gets as many pixels as your computer can draw in time. With webcam hands the kitchen takes less than half of the graphics processor, because the hand tracking runs on it too; if other programs crowd it, the kitchen is drawn at 30 pictures a second instead of 60 and the hands keep up. `tools/tests/tracker_speed.html` measures the hand tracking on its own, without the camera.
 
 Webcam hands add about 39 MB on the first visit (the finger network and its runtime), only where the browser has WebGPU; without it the page uses MediaPipe alone, which is a little less exact, and says "basic" under the preview.
 

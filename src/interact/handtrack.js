@@ -44,7 +44,7 @@ export function hideOther(px, stride, crop) {
 export class HandTracker {
   constructor({ w, h, f = 0, mirrored = false, ...opts } = {}) {
     this.o = { ...TRACK_DEFAULTS, ...opts }; this.mirrored = mirrored; this.size(w, h, f);
-    this.s = [0, 1].map(i => ({ i, mir: (i ? -1 : 1) * (mirrored ? -1 : 1), fit: new HandFit(this.o.fit), alive: false, t: 0, seen: -9, born: -9, conf: 0, bad: 0, side: 0, crop: null, px: new Float64Array(42), cost: 0, trail: [], du: 0, dv: 0 }));
+    this.s = [0, 1].map(i => ({ i, mir: (i ? -1 : 1) * (mirrored ? -1 : 1), fit: new HandFit(this.o.fit), alive: false, t: 0, seen: -9, born: -9, conf: 0, bad: 0, side: 0, crop: null, px: new Float64Array(42), cost: 0, trail: [], du: 0, dv: 0, gone: -9 }));
     this.log = []; this.votes = this.order = 0; this.saw = [null, null];
   }
   size(w, h, f = 0) { this.w = w; this.h = h; this.f = f || w / 2 / Math.tan(this.o.hfov * Math.PI / 360); }
@@ -143,6 +143,8 @@ export class HandTracker {
   // Is the detector needed on this frame? Yes until both hands are followed well, while they touch or cross in the picture,
   // and whenever the landmark network (nets: its answers for this frame) could not make out a hand
   asks(nets) { const [A, B] = this.s; return !nets || !A.alive || !B.alive || A.conf <= 0.4 || B.conf <= 0.4 || !!(A.crop?.hide || B.crop?.hide) || A.stolen || B.stolen || nets.some(n => n.c.reduce((a, c) => a + c, 0) / 21 < this.o.confMin + 0.05); }
+  // ... and is it pressing? The hands touch or cross just now, or one was lost within the last second. (One that is out of view for longer can wait its turn.)
+  pressing(t) { return this.s.some(S => !!S.crop?.hide || (S.alive && S.stolen) || (!S.alive && t - S.gone < 1)); }
   // the palm in the picture (middle, size) as fitted now; and a short record of it, to compare a late answer with
   locate(S) { S.pu = PALM.reduce((a, j) => a + S.px[2 * j], 0) / 5; S.pv = PALM.reduce((a, j) => a + S.px[2 * j + 1], 0) / 5; S.ps = 0.09 * this.f / S.fit.T[2]; }
   leave(S, t) { S.trail.push([t, S.pu, S.pv, S.ps]); if (S.trail.length > 24) S.trail.shift(); }
@@ -154,7 +156,7 @@ export class HandTracker {
     if (d.vel) { const k = S.fit.T[2] / this.f; S.fit.v = [S.mir * d.vel[0] * k, d.vel[1] * k, 0]; }
     if (now > t) { S.fit.predict(now - t); S.fit.shape(false); S.fit.place(); this.project(S); this.locate(S); }
   }
-  drop(S, why) { if (S.alive) this.note(S.t, S.i, why); S.alive = false; S.fit.alive = false; S.crop = null; }
+  drop(S, why) { if (S.alive) { this.note(S.t, S.i, why); S.gone = S.t; } S.alive = false; S.fit.alive = false; S.crop = null; }
   swap(t, now = t) { const [a, b] = this.s, da = a.det, db = b.det; if (!da || !db) return; this.start(a, db, t, now); this.start(b, da, t, now); this.note(now, -1, 'swapped'); }
   note(t, i, what) { this.log.push([+t.toFixed(3), i, what]); if (this.log.length > 200) this.log.shift(); }
 }

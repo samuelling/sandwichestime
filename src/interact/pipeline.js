@@ -142,7 +142,7 @@ export class Pipeline {
 
   // Whose turn is it at MediaPipe? The hands' whenever they need finding (and every fourth frame anyway), but the head must not
   // wait for good while one hand is out of view; both in one go where there is time for it.
-  turn(need, face) { const hands = need || this.since >= 4, both = this.last.find + this.last.face < 24; if (!hands || !face) return hands || face ? { hands, face } : null; return both ? { hands, face } : this.sinceFace > this.since + 2 ? { hands: false, face } : { hands, face: false }; }
+  turn(need, face, press) { const hands = need || this.since >= 4, both = this.last.find + this.last.face < 24; if (!hands || !face) return hands || face ? { hands, face } : null; return both ? { hands, face } : this.sinceFace > this.since + (press ? 7 : 2) ? { hands: false, face } : { hands, face: false }; }
 
   // img: ImageBitmap or video; w, h: its size; t: when it was taken (s, the page's clock). Returns what the page needs.
   async frame(img, w, h, t) {
@@ -156,9 +156,9 @@ export class Pipeline {
       else {
         const a = now(), work = this.look(img, w, h, crops); let sent = false;
         // MediaPipe in its own worker is asked when it is free, and never waited for; its answers gather in `late`. On the
-        // graphics processor it rests between two answers for as long as the last one took, once there is a hand to follow.
+        // graphics processor it rests between two answers for as long as the last one took, unless the hands need it badly.
         const ask = nets => {
-          if (sent || !L.apart || L.busy || (now() < this.freeAt && crops.length)) return; const what = this.turn(tr.asks(nets), wantFace()), t1 = now(); if (!what) return; sent = true; if (what.hands) this.since = 0; if (what.face) this.sinceFace = 0;
+          const press = tr.pressing(t); if (sent || !L.apart || L.busy || (now() < this.freeAt && crops.length && !press)) return; const what = this.turn(tr.asks(nets), wantFace(), press), t1 = now(); if (!what) return; sent = true; if (what.hands) this.since = 0; if (what.face) this.sinceFace = 0;
           L.look(img, t, what).then(r => { try { took(r); Object.assign(this.last, r.ms); this.freeAt = this.onGpu ? now() + Math.min(400, now() - t1) : 0; this.late = { ...this.late, ...(r.dets ? { dets: r.dets, t: r.t } : {}), ...(r.face ? { face: r.face } : {}) }; } catch (e) { console.warn('MediaPipe:', e.message); } });
         };
         ask([]); nets = await work; ease('points', now() - a);

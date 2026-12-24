@@ -109,7 +109,7 @@ async function start(cfg) {
   const body = new Body(); body.applyToCamera(camera);
 
   let meta = { participant: cfg.participant, session: cfg.session, condition: cfg.condition, layout: cfg.layout, seed: cfg.seed, distractors: cfg.distractors,
-    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.9.1' };
+    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.9.2' };
   const logger = new Logger(meta); meta = logger.meta;      // the logger keeps its own copy: later additions (camera, aids, head, room) must go to that one
   logger.layout = { placements: L.placements, counterY: 0.91, room: room.placements };
   logger.task = taskDef;
@@ -237,7 +237,7 @@ async function start(cfg) {
     if (autopilot && autopilot.done && !ended && tTrial > 3) endTrial();
   }
   renderer.setAnimationLoop((tms) => {
-    const now = performance.now(); if (webcamHands && !simSteps && (now - lastT < 11 || (view && !view.due(now)))) return;      // (a 120 Hz screen: every other refresh)
+    const now = performance.now(); if (webcamHands && !simSteps && (view ? !view.due(now) : now - lastT < 11)) return;      // (a 120 Hz screen: every other refresh)
     const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
     try {
       if (simSteps) { for (let k = 0; k < simSteps && !ended; k++) step(1 / 60, tms, true); }
