@@ -99,3 +99,6 @@ body:has(#touchbar) #toast { bottom:calc(100px + env(safe-area-inset-bottom)); }
 #handcal button:hover { background:rgba(255,255,255,.1); }
 #handcal button[hidden] { display:none; }
 #handcal .stage.watch { cursor:pointer; }
+#handcal .cam { font-size:13px; color:#d9cdb9; }
+#handcal .cam[hidden] { display:none; }
+#handcal .cam select { max-width:260px; margin-left:6px; padding:5px 8px; border-radius:8px; border:1px solid rgba(255,255,255,.25); background:#2a241d; color:inherit; font:inherit; }

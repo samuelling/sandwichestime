@@ -1,39 +1,72 @@
-// One webcam, one MediaPipe pipeline, feeding both hand tracking and iris gaze.
-// Bundle, wasm and models are vendored so a lab machine can run offline.
-const BASE = new URL('../../vendor/mediapipe/', import.meta.url).href;
+// The camera and everything that looks at its picture. Frames go to a worker (visionworker.js -> pipeline.js), always the
+// newest one, stamped with the moment it was taken; answers come back as `track` (both hands) and `faceResult`.
+// If the worker cannot run the networks, the same pipeline runs in the page. Bundles, WebAssembly and models are
+// vendored, so a lab machine can run offline, and no picture leaves the computer.
+import { HandTracker } from './handtrack.js';
+import { Pipeline, snapshot } from './pipeline.js';
+
+const CAM_KEY = 'sandwichestime.camera', now = () => performance.now();
+const EXPOSURE = 0.012, UNSTAMPED = 0.045;      // s: from the middle of the exposure to the browser's own capture stamp; and, where there is no stamp, to the frame's arrival
 
 export class Vision {
-  constructor(video) { this.video = video; this.hands = null; this.face = null; this.lastT = -1; this.handResult = null; this.faceResult = null; this.ready = false; }
-  // test double: no camera, results injected with window.__fakeHands(result) / window.__fakeFace(result)
-  static fake() { const v = new Vision({ videoWidth: 1280, videoHeight: 720, readyState: 0 }); v.poll = () => false; v.frameT = 0; return v; }
-  // faceEvery: run the face model on every n-th new video frame (head pose is slow; hands get the rest)
-  async start({ hands = false, face = false, faceEvery = 1 } = {}) {
-    this.faceEvery = faceEvery; this._n = 0;
-    const mp = await import(BASE + 'vision_bundle.mjs');
-    const fileset = await mp.FilesetResolver.forVisionTasks(BASE + 'wasm');
-    // GPU inference where available, CPU otherwise (some browsers / drivers refuse the GPU delegate)
-    const make = async (Cls, model, opts) => {
-      for (const delegate of ['GPU', 'CPU']) {
-        try { const m = await Cls.createFromOptions(fileset, { baseOptions: { modelAssetPath: BASE + model, delegate }, runningMode: 'VIDEO', ...opts }); this.delegate = delegate; return m; }
-        catch (e) { console.warn(`MediaPipe ${delegate} delegate failed`, e); }
-      }
-      throw new Error('could not start MediaPipe');
-    };
-    if (hands) this.hands = await make(mp.HandLandmarker, 'models/hand_landmarker.task', { numHands: 2, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
-    if (face) this.face = await make(mp.FaceLandmarker, 'models/face_landmarker.task', { numFaces: 1, outputFacialTransformationMatrixes: true });
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
-    this.video.srcObject = stream; await this.video.play();
-    this.ready = true;
-    const s = stream.getVideoTracks()[0].getSettings();
-    return { width: s.width, height: s.height, frameRate: s.frameRate, delegate: this.delegate };
+  constructor(video) { Object.assign(this, { video, track: null, faceResult: null, frameT: 0, ready: false, info: null, delegate: null, stats: null, deviceId: null, label: '', busy: false, errors: 0, lag: null, _face: null }); }
+  // test double: no camera; MediaPipe-style results injected with window.__fakeHands(result) / window.__fakeFace(result)
+  static fake() { const v = new Vision({ videoWidth: 1280, videoHeight: 720, readyState: 0 }); v.isFake = true; v.info = { points: 'mediapipe' }; return v; }
+  injectHands(r, t = now() / 1000) { const h = r?.handednesses || []; this.tr ||= new HandTracker({ w: 1280, h: 720 }); this.tr.plan(t); this.tr.update(t, null, (r?.landmarks || []).map((lm, k) => ({ label: h[k]?.[0]?.categoryName || 'Right', score: h[k]?.[0]?.score ?? 0.95, lm: lm.map(p => [p.x, p.y, p.z]), wl: r.worldLandmarks[k].map(p => [p.x, p.y, p.z]) }))); this.take({ ...snapshot(this.tr, t) }); }
+
+  // ---- cameras ----
+  static async cameras() { try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').map(d => ({ id: d.deviceId, label: d.label || 'camera' })); } catch { return []; } }
+  static saved() { try { return JSON.parse(localStorage.getItem(CAM_KEY) || 'null'); } catch { return null; } }
+  async open(deviceId = null) {
+    const size = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }; let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { ...size, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) }, audio: false }); }
+    catch (e) { if (!deviceId || e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ video: size, audio: false }); }      // the remembered camera is not plugged in
+    this.stream?.getTracks().forEach(t => t.stop()); this.stream = stream; const tr = stream.getVideoTracks()[0], s = tr.getSettings(); this.deviceId = s.deviceId; this.label = tr.label;
+    // a camera that pans and zooms by itself to keep the face centred moves the hands' picture under the tracker
+    this.framing = false; try { const c = tr.getCapabilities?.(); if (c?.faceFraming && s.faceFraming) { await tr.applyConstraints({ faceFraming: false }); this.framing = !!tr.getSettings().faceFraming; } } catch { /* cannot be switched off from here */ }
+    this.video.srcObject = stream; await this.video.play(); this.last = null; return s;
   }
-  // call once per render frame; runs models only on new video frames
-  poll(tMs) {
-    if (!this.ready || this.video.readyState < 2) return false;
-    const vt = this.video.currentTime; if (vt === this.lastT) return false; this.lastT = vt;
-    if (this.hands) this.handResult = this.hands.detectForVideo(this.video, tMs);
-    if (this.face && (this._n++ % this.faceEvery === 0)) this.faceResult = this.face.detectForVideo(this.video, tMs);
-    this.frameT = tMs / 1000;
-    return true;
+  // switch to another camera (null: the browser's choice) and remember it on this computer
+  async use(deviceId) { const s = await this.open(deviceId); try { localStorage.setItem(CAM_KEY, JSON.stringify({ id: this.deviceId, label: this.label })); } catch { /* storage unavailable */ } this.onCamera?.(this); return s; }
+
+  // ---- start ----
+  async start({ hands = false, face = false, faceEvery = 2, marks = false, camera = null, points = 'auto', worker = true, mirrored = false, onNote = () => {} } = {}) {
+    this.marks = marks; const list = camera ? await Vision.cameras() : [], byName = camera && list.find(d => d.id === camera || d.label.toLowerCase().includes(camera.toLowerCase()));
+    const s = await this.open(byName?.id ?? Vision.saved()?.id ?? null), opts = { hands, face, faceEvery, points, mirrored };
+    this.info = null; if (worker && typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && typeof createImageBitmap === 'function') { try { this.info = { ...(await this.startWorker(opts, onNote)), where: 'worker' }; } catch (e) { console.warn('vision worker not used:', e); this.worker?.terminate(); this.worker = null; } }
+    if (!this.info) { this.P = new Pipeline(); this.info = { ...(await this.P.init({ ...opts, onNote })), where: 'page' }; }
+    this.delegate = this.info.delegate; this.ready = true; this.listen();
+    return { width: s.width, height: s.height, frameRate: s.frameRate, label: this.label, delegate: this.delegate, points: this.info.points, points_ms: this.info.ms, points_why: this.info.why || null, where: this.info.where };
+  }
+  startWorker(opts, onNote) {
+    return new Promise((ok, no) => {
+      const W = this.worker = new Worker(new URL('./visionworker.js', import.meta.url)); W.onerror = e => no(new Error(e.message || 'worker failed'));
+      W.onmessage = ({ data: m }) => { if (m.type === 'note') onNote(m.text); else if (m.type === 'ready') ok(m.info); else if (m.type === 'failed') no(new Error(m.error));
+        else { this.busy = false; if (m.type === 'result') { this.errors = 0; this.take(m.r); } else if (++this.errors < 4) console.warn('vision worker:', m.error); this.pump(); } };
+      W.postMessage({ type: 'init', opts });
+    });
+  }
+
+  // ---- frames ----
+  // `shown`: when the picture now on screen was taken
+  listen() {
+    const v = this.video; if (!v.requestVideoFrameCallback) return;
+    const on = (t, m) => { this.heard = now(); const cap = m.captureTime ? m.captureTime / 1000 - EXPOSURE : t / 1000 - UNSTAMPED; this.offer(this.shown = Math.max(cap, t / 1000 - 0.25)); v.requestVideoFrameCallback(on); }; v.requestVideoFrameCallback(on);
+  }
+  // once per screen refresh: picks up new frames where the browser does not announce them
+  poll() { if (!this.ready || this.video.readyState < 2 || now() - (this.heard ?? -1e9) < 400) return; const c = this.video.currentTime; if (c !== this._c) { this._c = c; this.offer(this.shown = now() / 1000 - UNSTAMPED); } }
+  offer(t) { this.next = t; this.pump(); }
+  async pump() {      // the newest frame, whenever the pipeline is free
+    if (this.busy || this.next == null || this.video.readyState < 2) return; const t = this.next, v = this.video, w = v.videoWidth, h = v.videoHeight; this.next = null; if (!w || (this.last !== null && t <= this.last)) return; this.last = t; this.busy = true;
+    try {
+      if (this.worker) { const img = await createImageBitmap(v); this.worker.postMessage({ type: 'frame', img, w, h, t }, [img]); return; }
+      this.take(await this.P.frame(v, w, h, t));
+    } catch (e) { if (++this.errors < 4) console.warn('camera frame:', e); }
+    this.busy = false; if (this.next !== null) setTimeout(() => this.pump(), 0);
+  }
+  take(r) {
+    if (r.points && this.info && r.points !== this.info.points) Object.assign(this.info, { points: r.points, why: r.why });      // the finger network was dropped on the way
+    this.track = r; if (r.log?.length) { (this.log ||= []).push(...r.log); if (this.log.length > 600) this.log.splice(0, 300); } this.frameT = now() / 1000; this.stats = r.stats ?? this.stats; const age = this.frameT - r.t; this.lag = this.lag === null ? age : this.lag + 0.1 * (age - this.lag);
+    if (r.face) { const f = r.face, L = f.marks; this.faceResult = { facialTransformationMatrixes: f.matrix ? [{ data: f.matrix }] : [], faceLandmarks: L ? [this.marks ? Array.from({ length: L.length / 3 }, (_, i) => ({ x: L[3 * i], y: L[3 * i + 1], z: L[3 * i + 2] })) : []] : [] }; }
   }
 }

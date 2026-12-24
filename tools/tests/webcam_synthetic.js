@@ -1,7 +1,7 @@
-// Drives the webcam control path with synthetic MediaPipe results (no camera).
+// Drives the webcam control path (upright mapping) with generated hands (synth.js; no camera).
 // Run in the page (see tools/test_controls.py) at ?input=webcam&fakecam=1.
 (async () => {
-  const S = window.__sandwich, { POSE } = await import('/src/interact/hand.js');
+  const S = window.__sandwich, Y = await import('/tools/tests/synth.js');
   // all waits are in simulation time (world.t), so the test is independent of the frame rate
   const raf = () => new Promise(r => requestAnimationFrame(r));
   const now = () => S.world.t * 1000;
@@ -13,19 +13,11 @@
   const state = { L: { aim: new V3(-0.45, 0.93, -0.12), k: 1.6, pinch: 0, phi: 0, on: true }, R: { aim: new V3(0.45, 0.93, -0.12), k: 1.6, pinch: 0, phi: 0, roll: 0, on: true } };
   function synth(side, st) {
     const ndc = st.aim.clone().project(cam), sx = (ndc.x + 1) / 2, sy = (1 - ndc.y) / 2;
-    const u = BOX.u0 + sx * (BOX.u1 - BOX.u0), v = BOX.v0 + sy * (BOX.v1 - BOX.v0), cx = 1 - u, cy = v;
-    const m = side === 'R' ? -1 : 1, c = Math.cos(st.phi), s = Math.sin(st.phi);
-    const wl = POSE.OPEN.map((a, i) => { const b = POSE.PINCH[i], x = (a[0] + (b[0] - a[0]) * st.pinch) * m, y = a[1] + (b[1] - a[1]) * st.pinch, z = a[2] + (b[2] - a[2]) * st.pinch;
-      const cr = Math.cos(st.roll || 0), sr = Math.sin(st.roll || 0), xr = -x * cr + z * sr, yc = -y, zc = x * sr + z * cr;   // roll = turning the hand over (about the fingers)
-      return { x: xr * c - yc * s, y: xr * s + yc * c, z: zc }; });
-    const pc = [0, 5, 17].reduce((p, i) => ({ x: p.x + wl[i].x / 3, y: p.y + wl[i].y / 3 }), { x: 0, y: 0 });
-    const lm = wl.map(p => ({ x: cx + st.k * (p.x - pc.x) / aspect, y: cy + st.k * (p.y - pc.y), z: 0 }));
-    // MediaPipe labels as if the image were mirrored: the user's right hand is reported as "Left"
-    return { lm, wl, label: side === 'R' ? 'Left' : 'Right' };
+    return Y.toScreen(side, { u: BOX.u0 + sx * (BOX.u1 - BOX.u0), v: BOX.v0 + sy * (BOX.v1 - BOX.v0), k: st.k, pinch: st.pinch, phi: st.phi, roll: st.roll || 0 });
   }
   let run = true;
   (function pump() { if (!run) return; const hs = ['L', 'R'].filter(s => state[s].on).map(s => synth(s, state[s]));
-    window.__fakeHands({ landmarks: hs.map(h => h.lm), worldLandmarks: hs.map(h => h.wl), handednesses: hs.map(h => [{ categoryName: h.label }]) }); requestAnimationFrame(pump); })();
+    window.__fakeHands(Y.result(hs)); requestAnimationFrame(pump); })();
   const move = async (side, to, ms = 700) => { const st = state[side], from = st.aim.clone(), t0 = now(); for (;;) { const u = Math.min(1, (now() - t0) / ms); st.aim.lerpVectors(from, to, u * u * (3 - 2 * u)); if (u >= 1) break; await raf(); } await sleep(350); };
   const ramp = async (obj, key, to, ms = 350) => { const from = obj[key], t0 = now(); for (;;) { const u = Math.min(1, (now() - t0) / ms); obj[key] = from + (to - from) * u; if (u >= 1) break; await raf(); } await sleep(250); };
   const ev = type => S.logger.events.filter(e => e.type === type);
@@ -75,7 +67,7 @@
   const heldL = Lh.holding?.id;
   state.L.on = false; await sleep(300); const kept = Lh.holding?.id; state.L.on = true; await sleep(300);
   check('250 ms tracking dropout keeps the grasp', heldL === 'towel' && kept === 'towel' && Lh.holding?.id === 'towel', [heldL, kept]);
-  state.L.on = false; await sleep(1100);
+  state.L.on = false; await sleep(2700);
   check('long dropout releases', !Lh.holding && !Lh.tracked);
   state.L.pinch = 0; state.L.on = true; await sleep(400);
   check('hand re-acquired as the same hand', Lh.tracked && R.tracked && Math.abs(S.webcamHands.st[0].ndc.x - Math.max(-1, Math.min(1, state.L.aim.clone().project(cam).x))) < 0.06, S.webcamHands.st[0].ndc.x.toFixed(2));
@@ -87,7 +79,7 @@
   for (let stroke = 0; stroke < 4 && !opened; stroke++) {
     state.L.phi = -dir * 0.9; await sleep(250);
     await ramp(state.L, 'pinch', 1);
-    if (stroke === 0) { check('pinch on the lid starts a twist', Lh.hold?.mode === 'twist', Lh.hold?.mode); dbg.lid = [Lh.pickHint?.id, Lh.hover?.id, Lh.pinch, Lh.grip.toArray(), lidTop.toArray(), S.webcamHands.st[0].pinchD]; }
+    if (stroke === 0) { check('pinch on the lid starts a twist', Lh.hold?.mode === 'twist', Lh.hold?.mode); dbg.lid = [Lh.pickHint?.id, Lh.hover?.id, Lh.pinch, Lh.grip.toArray(), lidTop.toArray(), S.webcamHands.st[0].G.L]; }
     const o0 = T.pb.lid.state.openness || 0;
     await ramp(state.L, 'phi', dir * 0.9, 700);
     const o1 = T.pb.lid.state.openness || 0;

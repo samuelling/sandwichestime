@@ -28,7 +28,7 @@ async def synthetic(a):
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=a.chrome, args=GL)
         pg = await b.new_page(viewport={'width': 800, 'height': 480})
-        await pg.goto(f"{a.base}?auto=1&input=webcam&webcammap=upright&fakecam=1&gaze=none&quality=0&saliency=0&seed={a.seed}&fast=8")
+        await pg.goto(f"{a.base}?auto=1&input=webcam&webcammap=upright&fakecam=1&gaze=none&quality=0&saliency=0&seed={a.seed}&fast=1&render=0")
         await pg.wait_for_function('window.__sandwich && window.__sandwich.webcamHands', timeout=120000)
         r = json.loads(await pg.evaluate(js)); await b.close()
     for k, v in r['out'].items(): print('  ok ' if v['ok'] else '  XX ', k, v.get('info', ''))
@@ -44,7 +44,7 @@ async def calibration(a):
         ctx = await b.new_context(viewport={'width': 800, 'height': 480})      # one context: localStorage carries from 'full' to 'quick'
         for phase, who in ([(a.phase, 'cal_x')] if getattr(a, 'phase', None) else [('full', 'cal_a'), ('quick', 'cal_a'), ('onehand', 'cal_b'), ('wobbly', 'cal_d'), ('skip', 'cal_c')]):
             pg = await ctx.new_page()
-            await pg.goto(f"{a.base}?auto=1&input=webcam&fakecam=1&calib=auto&calibspeed=2&webcammap=upright&participant={who}&gaze=none&quality=0&saliency=0&seed={a.seed}&pr=0.5&fast=1")
+            await pg.goto(f"{a.base}?auto=1&input=webcam&fakecam=1&calib=auto&calibspeed=2&webcammap=upright&participant={who}&gaze=none&quality=0&saliency=0&seed={a.seed}&pr=0.5&fast=1&render=0")
             await pg.wait_for_function('window.__sandwich && window.__sandwich.webcamHands', timeout=120000)
             if a.shot and phase == 'full':
                 await pg.wait_for_function("!document.querySelector('#handcal').hidden", timeout=20000)
@@ -62,7 +62,7 @@ async def head(a):
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=a.chrome, args=GL)
         pg = await b.new_page(viewport={'width': 800, 'height': 480})
-        await pg.goto(f"{a.base}?auto=1&input=webcam&webcammap=counter&fakecam=1&calib=off&participant=head_test&gaze=none&quality=0&saliency=0&seed={a.seed}&pr=0.5&fast=1")
+        await pg.goto(f"{a.base}?auto=1&input=webcam&webcammap=counter&fakecam=1&calib=off&participant=head_test&gaze=none&quality=0&saliency=0&seed={a.seed}&pr=0.5&fast=1&render=0")
         await pg.wait_for_function('window.__sandwich && window.__sandwich.webcamHands', timeout=120000)
         r = json.loads(await pg.evaluate(js))
         if a.shot: await pg.screenshot(path=a.shot, timeout=120000)
@@ -92,10 +92,10 @@ async def counter(a):
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=a.chrome, args=GL)
         pg = await b.new_page(viewport={'width': 800, 'height': 480})
-        await pg.goto(f"{a.base}?auto=1&input=webcam&webcammap=counter&fakecam=1&calib=full&calibspeed=2&participant=counter_test&gaze=none&quality=0&saliency=0&seed={a.seed}&pr=0.5&fast=1")
+        await pg.goto(f"{a.base}?auto=1&input=webcam&webcammap=counter&fakecam=1&calib=full&calibspeed=2&participant=counter_{a.view}&gaze=none&quality=0&saliency=0&seed={a.seed}&pr=0.5&fast=1{'' if a.shot else '&render=0'}")
         await pg.wait_for_function('window.__sandwich && window.__sandwich.webcamHands', timeout=120000)
-        task = asyncio.ensure_future(pg.evaluate(js))
-        try: r = json.loads(await asyncio.wait_for(task, 330))
+        task = asyncio.ensure_future(pg.evaluate(js.replace('__VIEW__', a.view)))
+        try: r = json.loads(await asyncio.wait_for(task, a.limit))
         except asyncio.TimeoutError:      # stuck: say where
             st = await pg.evaluate('''JSON.stringify({ out: window.__cout, cal: window.__sandwich.webcamHands.calView && { id: window.__sandwich.webcamHands.calView.id, phase: window.__sandwich.webcamHands.calView.phase, prog: window.__sandwich.webcamHands.calView.prog, need: window.__sandwich.webcamHands.calView.need }, calibrating: window.__sandwich.webcamHands.calibrating, rec: window.__sandwich.logger && window.__sandwich.logger.recording, hands: window.__sandwich.hands.map(h => [h.side, h.tracked, h.pinch, h.holding && h.holding.id, h.hover && h.hover.id]), body: window.__sandwich.body.x })''')
             print('TIMEOUT', st); await b.close(); return False
@@ -103,6 +103,28 @@ async def counter(a):
         await b.close()
     for k, v in r['out'].items(): print('  ok ' if v['ok'] else '  XX ', k, v.get('info', ''))
     if r.get('trace'): print('trace', json.dumps(r['trace']))
+    if r['errors']: print(r['errors'])
+    print('PASS' if r['pass'] and not r['errors'] else 'FAIL'); return r['pass'] and not r['errors']
+
+async def filmed(a):
+    """A filmed virtual participant (tools/virtual/clips.py) as the webcam: calibration and work on pixels, in the browser.
+    The folder with the clip must be reachable from the page's own server: --clip is its URL path."""
+    cam = open(os.path.join(HERE, 'tests', 'filmed_camera.js')).read().replace('__DIR__', a.clip).replace('__RATE__', str(a.rate)); js = open(os.path.join(HERE, 'tests', 'filmed_run.js')).read()
+    async with async_playwright() as p:
+        b = await (p.webkit.launch() if a.webkit else p.chromium.launch(executable_path=a.chrome, args=GL)); pg = await b.new_page(viewport={'width': 960, 'height': 600}); logs = []
+        pg.on('console', lambda m: logs.append(m.text[:200])); pg.on('pageerror', lambda e: logs.append('ERR ' + str(e)[:300])); await pg.add_init_script(cam)
+        await pg.goto(f"{a.base}?auto=1&input=webcam&webcammap=counter&calib=full&calibspeed={a.rate}&participant=film&gaze=none&head=off&quality=0&saliency=0&seed={a.seed}&pr=0.5&fast=1&render=0&points={a.points}{'&worker=0' if a.noworker else ''}")
+        try: await pg.wait_for_function('window.__sandwich && window.__sandwich.webcamHands && window.__film.truth', timeout=300000)
+        except Exception as e: print('did not start', e, logs[-8:]); await b.close(); return False
+        task = asyncio.ensure_future(pg.evaluate(js)); shots = 0
+        while not task.done():
+            await asyncio.sleep(1.5)
+            if a.shot:
+                v = await pg.evaluate("(() => { const v = window.__sandwich.webcamHands.calView; return v ? v.id + ':' + v.phase + ':' + Math.max(...v.prog).toFixed(1) : ''; })()")
+                if v.startswith(('wipe:do:0.6', 'wipe:do:1', 'pinch:do', 'grab:do')) and shots < 6: shots += 1; await pg.screenshot(path=a.shot.replace('.png', f'_{shots}.png'))
+        r = json.loads(task.result()); await b.close()
+    for k, v in r['out'].items(): print('  ok ' if v['ok'] else '  XX ', k, json.dumps(v.get('info', '')))
+    print('answers per second', r['rate'], ' age of an answer', r['lag_ms'], 'ms ', json.dumps(r['stats'])); print('tracker', r['tracker']); 
     if r['errors']: print(r['errors'])
     print('PASS' if r['pass'] and not r['errors'] else 'FAIL'); return r['pass'] and not r['errors']
 
@@ -226,11 +248,11 @@ async def touch(a):
     print('PASS' if all(out.values()) else 'FAIL'); return all(out.values())
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('which', choices=['synthetic', 'counter', 'head', 'calibration', 'room', 'camera', 'mouse', 'touch'])
+    ap = argparse.ArgumentParser(); ap.add_argument('which', choices=['synthetic', 'counter', 'head', 'calibration', 'room', 'filmed', 'camera', 'mouse', 'touch'])
     ap.add_argument('--base', default='http://localhost:8811/index.html'); ap.add_argument('--chrome', default=None); ap.add_argument('--seed', type=int, default=1)
-    ap.add_argument('--video'); ap.add_argument('--shot'); ap.add_argument('--phase', default=None); ap.add_argument('--wait', type=float, default=6); ap.add_argument('--tone', default='neutral')
+    ap.add_argument('--video'); ap.add_argument('--clip', help='filmed: URL path of a clip folder'); ap.add_argument('--rate', type=float, default=1.0, help='filmed: play at this fraction of real speed'); ap.add_argument('--points', default='auto'); ap.add_argument('--shot'); ap.add_argument('--phase', default=None); ap.add_argument('--wait', type=float, default=6); ap.add_argument('--tone', default='neutral'); ap.add_argument("--limit", type=float, default=330); ap.add_argument('--webkit', action='store_true', help="filmed: in Safari's engine (playwright install webkit)"); ap.add_argument('--noworker', action='store_true', help='filmed: run the tracker in the page instead of a worker'); ap.add_argument('--view', default='front', choices=['front', 'overhead', 'side'], help='counter: where the camera stands')
     a = ap.parse_args()
-    sys.exit(0 if asyncio.run({'synthetic': synthetic, 'counter': counter, 'head': head, 'room': room, 'calibration': calibration, 'camera': camera, 'mouse': mouse, 'touch': touch}[a.which](a)) else 1)
+    sys.exit(0 if asyncio.run({'synthetic': synthetic, 'counter': counter, 'head': head, 'room': room, 'calibration': calibration, 'filmed': filmed, 'camera': camera, 'mouse': mouse, 'touch': touch}[a.which](a)) else 1)
 
 if __name__ == '__main__':
     main()

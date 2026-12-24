@@ -44,7 +44,7 @@
         <select name="input">
           <option value="mouse">mouse + keyboard (pilot / debug)</option>
           <option value="touch">touch screen (phone / tablet)</option>
-          <option value="webcam">webcam hand tracking (both hands, MediaPipe)</option>
+          <option value="webcam">webcam hand tracking (both hands)</option>
           <option value="xr">headset hand tracking (WebXR)</option>
         </select></label>
       <label>Webcam hands
@@ -110,14 +110,15 @@
       <tr><td>Bell</td><td>ring it (grasp it) when the sandwich is done</td></tr>
     </table>
     <p><b>Touch screen.</b> Tap something to grab it; tap a spot to carry what you hold there and put it down. Drag to move the hand. Grab a lid, then drag in a circle (counter-clockwise) to unscrew it. The buttons at the bottom press down (to dip, spread or cut), flip a slice, let go, switch hands and step sideways. Landscape gives the widest view.</p>
-    <p><b>Webcam.</b> Hold your hands palm-down in front of you, as if over the counter: move them left and right, forward (toward the screen) to reach farther along the counter, and up for the shelves. Pinch thumb and index, or close your whole hand, to take hold; open it to let go. Lower your hand to put something down or press. Turn a held lid by turning your hand. Turn your head to look around: the view turns further than your head does, so you can keep your eyes on the screen; lean to shift your viewpoint a little. R recentres the view, H turns head tracking off. A short calibration comes first, shown by cartoon hands; it is saved for your participant ID, and K redoes it. (The older upright mapping, palms to the screen, is an option in the setup form.)</p>
+    <p><b>Webcam.</b> Hold your hands palm-down in front of you, as if over the counter: move them left and right, forward (toward the screen) to reach farther along the counter, and up for the shelves. Pinch thumb and index, or close your whole hand, to take hold; open it to let go. Lower your hand to put something down or press. Turn a held lid by turning your hand. Turn your head to look around: the view turns further than your head does, so you can keep your eyes on the screen; lean to shift your viewpoint a little. R recentres the view, H turns head tracking off. A short calibration comes first, shown by cartoon hands: hover, wipe the counter, pinch, grab. It lines the kitchen up with your body, wherever the camera is, and is saved for your participant ID; K redoes it. (The older upright mapping, palms to the screen, is an option in the setup form.)</p>
+    <p><b>Which camera.</b> The one in your screen works: tilt the screen back until both hands are well inside the picture. A webcam on an arm, looking down at your hands, works too. It never loses sight of them and judges forward and sideways better, but height less well, and it cannot see your head, so the view then stays still. A camera at your side is a poor choice, because one hand keeps hiding the other. If you have more than one camera, pick it on the first calibration screen. Turn off Center Stage or any auto-framing. Good light on your hands helps: in dim light the camera blurs quick movements. Finger tracking uses the graphics processor through WebGPU (Chrome, Edge, or Safari 26 and later); without it a simpler tracker takes over and the camera preview says "basic".</p>
     <table>
-      <tr><td>Pinch thumb + index</td><td>grasp; open the fingers to let go</td></tr>
-      <tr><td>Push toward the screen</td><td>lower what you hold (press, spread, dip); pull back to lift</td></tr>
-      <tr><td>Rotate your hand</td><td>turn what you hold; unscrew a lid (counter-clockwise, about two strokes)</td></tr>
+      <tr><td>Pinch, or close your hand</td><td>take hold; open the hand to let go</td></tr>
+      <tr><td>Lower your hand</td><td>put down or press what you hold (spread, dip); raise it to lift</td></tr>
+      <tr><td>Turn your hand</td><td>turn what you hold; unscrew a lid (counter-clockwise, about two strokes)</td></tr>
       <tr><td>Turn your hand over</td><td>flip a slice</td></tr>
-      <tr><td>Hand at the screen edge</td><td>step sideways (or A / D)</td></tr>
-      <tr><td>C / Space</td><td>hide the camera preview / press down without pushing</td></tr>
+      <tr><td>Reach past the end of the counter</td><td>step sideways (or A / D)</td></tr>
+      <tr><td>C / Space</td><td>hide the camera preview / press down without lowering your hand</td></tr>
     </table>
     <p>Pinch the open end of the bread bag to take a slice; pinch the closed end to move the bag. The first slice out is the heel.</p>
     <p><b>Headset.</b> Pinch or squeeze; everything is 1:1 scale.</p>

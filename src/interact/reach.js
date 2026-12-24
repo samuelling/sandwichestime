@@ -7,8 +7,11 @@
 //   lid on a jar -> the hand stays on the lid while it is unscrewed
 import * as THREE from 'three';
 import { isDescendant } from '../core/world.js';
+import { K } from '../scene/kitchen.js';
 
 const _ray = new THREE.Raycaster(), _plane = new THREE.Plane(), _v = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _down = new THREE.Vector3(0, -1, 0), _w = new THREE.Vector3(), _w2 = new THREE.Vector3();
+
+const EDGE = K.counterFront - 0.04;
 
 export class Reacher {
   constructor(camera, world, manip, body) { Object.assign(this, { camera, world, manip, body }); this.rayTargets = null; this.maxReach = 1.0 /* arm plus a lean; beyond that, step sideways or use the other hand */; this.onLimit = null; this._lim = -1e9; }
@@ -68,7 +71,13 @@ export class Reacher {
       const mode = hand.hold.mode;
       if (mode === 'twist') T.copy(hand.hold.p0);
       else if (mode === 'prismatic' || mode === 'hinge') T.set(P.x, hand.hold.p0.y, P.z);
-      else { T.x = P.x; T.z = P.z; T.y = P.y; base = this.manip.pressGripY(hand); }
+      else {
+        T.copy(P);
+        // a held thing that drifts a little past the front edge of the counter stays on it instead of going over
+        if (T.z > EDGE && T.z < K.counterFront + 0.1 && T.y > K.counterY - 0.25 && T.x > K.xMin && T.x < K.xMax) T.z = EDGE;
+        const S = K.sink, over = T.x > K.xMin && T.x < K.xMax && T.z <= K.counterFront && T.z >= K.counterBack && !(T.x > S.x0 && T.x < S.x1 && T.z > S.z0 && T.z < S.z1);
+        base = this.manip.pressGripY(hand, over ? K.counterY + 0.02 : null);
+      }
       hand.pickHint = null;
     } else {
       T.copy(P);

@@ -111,7 +111,7 @@ async function start(cfg) {
   const body = new Body(); body.applyToCamera(camera);
 
   let meta = { participant: cfg.participant, session: cfg.session, condition: cfg.condition, layout: cfg.layout, seed: cfg.seed, distractors: cfg.distractors,
-    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.7.0' };
+    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.8.0' };
   const logger = new Logger(meta); meta = logger.meta;      // the logger keeps its own copy: later additions (camera, aids, head, room) must go to that one
   logger.layout = { placements: L.placements, counterY: 0.91, room: room.placements };
   logger.task = taskDef;
@@ -125,11 +125,12 @@ async function start(cfg) {
   if (cfg.input === 'touch') { input = new TouchInput(canvas, camera, world, hands, manip, body); toast('Tap to grab or put down · drag to move', 5000); setTimeout(() => $('#instruction').classList.add('dim'), 9000); }
   if (cfg.input === 'autopilot') { autopilot = new Autopilot(world, L.task, hands, manip, body, camera, cfg.seed); autopilot.speed = cfg.speed; }
   if (cfg.input === 'webcam' || cfg.gaze === 'webcam' || headOn) {
-    if (params.get('fakecam') === '1') { vision = Vision.fake(); window.__fakeHands = r => { vision.handResult = r; vision.frameT = performance.now() / 1000; }; window.__fakeFace = r => { vision.faceResult = r; }; }
+    if (params.get('fakecam') === '1') { vision = Vision.fake(); window.__fakeHands = r => vision.injectHands(r); window.__fakeFace = r => { vision.faceResult = r; }; }
     else {
       vision = new Vision($('#cam'));
-      toast('Starting camera…', 6000);
-      meta.camera = await vision.start({ hands: cfg.input === 'webcam', face: cfg.gaze === 'webcam' || headOn, faceEvery: cfg.gaze !== 'webcam' && cfg.input === 'webcam' ? 2 : 1 });
+      loadEl.querySelector('.t').textContent = 'Starting the camera…';
+      meta.camera = await vision.start({ hands: cfg.input === 'webcam', face: cfg.gaze === 'webcam' || headOn, faceEvery: cfg.gaze !== 'webcam' && cfg.input === 'webcam' ? 2 : 1, marks: cfg.gaze === 'webcam',
+        camera: params.get('camera'), points: params.get('points') || 'auto', worker: params.get('worker') !== '0', onNote: text => loading.progress(1, 1, text) });      // camera=: part of a camera's name; points= auto | gpu | wasm | off
     }
   }
   let preview = null;
@@ -206,13 +207,13 @@ async function start(cfg) {
 
   const taskEntities = [...world.entities.values()].filter(e => e.role !== 'fixture' || e.constraint);
   // ?fast=N runs N fixed 1/60 s simulation steps per rendered frame (autopilot / headless tests)
-  const simSteps = +(params.get('fast') || 0);
+  const simSteps = +(params.get('fast') || 0), noRender = params.get('render') === '0';
   let lastT = performance.now(), frameNo = 0, shown = false;
   function step(dt, tms, simulated) {
     const tAbs = performance.now() / 1000;
     if (tTrial !== null && !ended) { tTrial = simulated ? tTrial + dt : logger.rel(tAbs); world.clockT = tTrial; }
     const tt = world.clockT ?? 0;
-    if (vision) vision.poll(tms);
+    if (vision) vision.poll();
     if (input) input.update(dt);
     if (autopilot && tTrial !== null) autopilot.update(dt * (autopilot.speed || 1));
     if (webcamHands) { body.update(dt); webcamHands.update(dt, tAbs); }
@@ -243,7 +244,7 @@ async function start(cfg) {
     fpsN++; fpsT += dt; if (fpsT > 0.5) { $('#fps').textContent = `${Math.round(fpsN / fpsT)} fps`; fpsN = 0; fpsT = 0; }
     if (input && !ended) { const h = hands[input.active]; $('#hand-ind').textContent = `${h.side === 'L' ? 'left' : 'right'} hand${h.holding ? ` · holding ${h.holding.id}` : h.hover ? ` · ${h.hover.id}` : ''}`; }
     frameNo++;
-    if (simSteps && frameNo % 20 !== 1 && !ended) return; // fast mode: simulate, render occasionally
+    if (simSteps && (noRender ? shown : frameNo % 20 !== 1 && !ended)) return; // fast mode: simulate, render occasionally (render=0: only the first frame, so that slow software rendering does not stall a test)
     try { if (composer && !renderer.xr.isPresenting) composer.render(); else renderer.render(scene, camera); }
     catch (err) { if (composer) { composer = null; report('High-quality rendering failed and was switched off: ' + err.message); } else { report('Rendering failed: ' + err.message); } }
     if (!shown) { shown = true; loading.hide(); }
@@ -255,7 +256,7 @@ async function start(cfg) {
       const mode = params.get('calib') || (params.get('fakecam') === '1' ? 'off' : 'auto'), calUI = new CalibrationUI(vision, webcamHands), speed = +params.get('calibspeed') || 1;
       const run = m => webcamHands.calibrate(calUI, { mode: m === 'full' ? 'full' : m === 'quick' || webcamHands.savedCal() ? 'quick' : 'full', speed });
       if (mode !== 'off') { $('#instruction').textContent = 'Calibrating hand tracking…'; await run(mode); }
-      else webcamHands.bus.emit('calibration', { type: 'webcam_hands', ok: false, mode: 'off', source: 'default', box: webcamHands.cal.box, liftGain: webcamHands.cal.liftGain, pOn: webcamHands.cal.pOn, pOff: webcamHands.cal.pOff, cutoff: webcamHands.cal.cutoff });
+      else webcamHands.bus.emit('calibration', { type: 'webcam_hands', ok: false, mode: 'off', source: 'default', mapping: webcamHands.mapping, grasp: webcamHands.cal.grasp, counter: webcamHands.cal.counter || null, tracker: vision.info?.points ?? null });
       webcamHands.onRecalibrate = () => { if (hands.some(h => h.holding)) toast('Put things down first, then press K to calibrate', 2600); else if (!ended) run('full'); };
     }
     if (webcamGaze) {

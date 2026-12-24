@@ -4,30 +4,33 @@
 import { BONES } from '../interact/hand.js';
 
 export const HAND_COL = { L: '#3fb6c9', R: '#f08a3c' };
-// mirrored camera image (as in a mirror: the participant's right hand is on the right)
-export function drawVideo(g, W, H, video, alpha = 0.8) {
+// the camera image, mirrored so that the participant's right hand is on the right (an overhead camera may have it there already)
+export function drawVideo(g, W, H, video, alpha = 0.8, mirror = true) {
   g.save(); g.fillStyle = '#16130f'; g.fillRect(0, 0, W, H);
-  if (video && video.readyState >= 2) { g.translate(W, 0); g.scale(-1, 1); g.globalAlpha = alpha; g.drawImage(video, 0, 0, W, H); }
+  if (video && video.readyState >= 2) { if (mirror) { g.translate(W, 0); g.scale(-1, 1); } g.globalAlpha = alpha; g.drawImage(video, 0, 0, W, H); }
   g.restore();
 }
-// hand skeletons with a pinch ring between thumb and index tip; `scale` thickens everything for the large calibration view
+// middle of the palm in the picture as shown (px)
+export const palmAt = (s, W, H) => [(s.mirror === false ? (s.img[0] + s.img[10] + s.img[34]) / 3 : 1 - (s.img[0] + s.img[10] + s.img[34]) / 3) * W, (s.img[1] + s.img[11] + s.img[35]) / 3 * H];
+// hand skeletons (the fitted hand, so what is drawn is what is used) with a pinch ring between thumb and index tip;
+// `scale` thickens everything for the large calibration view. img: 21 x (x, y), 0..1 of the unmirrored picture
 export function drawHands(g, W, H, status, scale = 1) {
   for (const s of status) {
     if (!s.img || !s.seen) continue;
-    const X = p => (1 - p.x) * W, Y = p => p.y * H, c = HAND_COL[s.side];
+    const X = j => (s.mirror === false ? s.img[2 * j] : 1 - s.img[2 * j]) * W, Y = j => s.img[2 * j + 1] * H, c = HAND_COL[s.side];
     g.lineWidth = 2 * scale; g.strokeStyle = c; g.lineCap = 'round'; g.beginPath();
-    for (const [a, b] of BONES) { g.moveTo(X(s.img[a]), Y(s.img[a])); g.lineTo(X(s.img[b]), Y(s.img[b])); }
+    for (const [a, b] of BONES) { g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); }
     g.stroke();
-    g.fillStyle = '#fff'; for (const p of s.img) { g.beginPath(); g.arc(X(p), Y(p), 1.6 * scale, 0, 6.3); g.fill(); }
-    // the ring closes as the fingers approach this hand's pinch threshold, and fills when pinched
-    const on = s.pOn ?? 0.3, px = (X(s.img[4]) + X(s.img[8])) / 2, py = (Y(s.img[4]) + Y(s.img[8])) / 2, r = (4 + 14 * Math.min(1, Math.max(0, (s.pinchD - on) / 0.7))) * Math.min(scale, 1.3);
+    g.fillStyle = '#fff'; for (let j = 0; j < 21; j++) { g.beginPath(); g.arc(X(j), Y(j), 1.6 * scale, 0, 6.3); g.fill(); }
+    // the ring closes as the hand is read as closing, and fills when it is taken to be closed
+    const px = (X(4) + X(8)) / 2, py = (Y(4) + Y(8)) / 2, r = (4 + 14 * Math.min(1, Math.max(0, 1 - (s.close || 0)))) * Math.min(scale, 1.3);
     g.beginPath(); g.arc(px, py, r, 0, 6.3); g.lineWidth = 2 * scale; g.strokeStyle = c; g.stroke();
     if (s.pinch && s.gesture !== 'grab') { g.fillStyle = c; g.fill(); }
     if (s.gesture === 'grab') {      // a grab: filled disc on the palm
-      const cx = (X(s.img[0]) + X(s.img[5]) + X(s.img[17])) / 3, cy = (Y(s.img[0]) + Y(s.img[5]) + Y(s.img[17])) / 3;
+      const [cx, cy] = palmAt(s, W, H);
       g.beginPath(); g.arc(cx, cy, 9 * Math.min(scale, 1.3), 0, 6.3); g.fillStyle = c; g.fill();
     }
-    g.fillStyle = c; g.font = `600 ${Math.round(11 * scale)}px ui-sans-serif, system-ui`; g.fillText(s.side, X(s.img[0]) - 3 * scale, Y(s.img[0]) + 14 * scale);
+    g.fillStyle = c; g.font = `600 ${Math.round(11 * scale)}px ui-sans-serif, system-ui`; g.fillText(s.side, X(0) - 3 * scale, Y(0) + 14 * scale);
   }
 }
 
@@ -44,10 +47,10 @@ export class CamPreview {
   update(now) {
     if (now - this.last < 33 || this.el.classList.contains('min')) return; this.last = now;
     const g = this.ctx, W = this.cv.width, H = this.cv.height, v = this.vision.video;
-    drawVideo(g, W, H, v);
-    const S = this.wh.status(), B = this.wh.cal.box;
-    // the part of the picture that maps onto the screen (set by calibration)
-    g.strokeStyle = 'rgba(255,255,255,.28)'; g.lineWidth = 1; g.setLineDash([3, 3]); g.strokeRect(B.u0 * W, B.v0 * H, (B.u1 - B.u0) * W, (B.v1 - B.v0) * H); g.setLineDash([]);
+    drawVideo(g, W, H, v, 0.8, this.wh.mirrorView);
+    const S = this.wh.status(), B = this.wh.mapping === 'upright' ? this.wh.cal.box : null;
+    // the part of the picture that maps onto the screen (upright mapping, set by calibration)
+    if (B) { g.strokeStyle = 'rgba(255,255,255,.28)'; g.lineWidth = 1; g.setLineDash([3, 3]); g.strokeRect(B.u0 * W, B.v0 * H, (B.u1 - B.u0) * W, (B.v1 - B.v0) * H); g.setLineDash([]); }
     drawHands(g, W, H, S);
     // height gauges (left edge for L, right edge for R): marker rises as the held object lifts; bottom = pressed
     S.forEach((s, i) => {
@@ -59,9 +62,10 @@ export class CamPreview {
       g.fillRect(x - 2, y0 + h * (1 - f) - 2, 9, 4);
     });
     const tag = s => `${s.side} ${s.seen ? (s.pinch ? '●' : '○') : '–'}`;
-    const far = S.find(s => s.seen && Math.abs(s.dist) > 0.45);
+    const far = this.wh.mapping === 'upright' && S.find(s => s.seen && Math.abs(s.dist) > 0.45), basic = this.vision.info && !/rtmpose/.test(this.vision.info.points || '');
     const hs = this.head?.status(), htag = hs ? (!hs.enabled ? 'head off  ·  ' : !hs.seen ? 'head: no face  ·  ' : `head ${hs.yawDeg > 0 ? '◀' : hs.yawDeg < 0 ? '▶' : '·'}${Math.abs(hs.yawDeg)}°  ·  `) : '';
-    this.stEl.textContent = htag + `${tag(S[0])}  ${tag(S[1])}  ·  ${this.wh.rate < 9.5 ? this.wh.rate.toFixed(1) : Math.round(this.wh.rate)} Hz${far ? (far.dist > 0 ? '  ·  move back' : '  ·  move closer') : ''}`;
+    this.stEl.textContent = htag + `${tag(S[0])}  ${tag(S[1])}  ·  ${this.wh.rate < 9.5 ? this.wh.rate.toFixed(1) : Math.round(this.wh.rate)} Hz${basic && !this.vision.isFake ? '  ·  basic' : ''}${far ? (far.dist > 0 ? '  ·  move back' : '  ·  move closer') : ''}`;
+    this.stEl.title = basic ? `Basic hand tracking: ${this.vision.info?.why || 'the finer finger tracker is not running'}. A browser with WebGPU (Chrome, Edge, Safari 26) tracks fingers better.` : `Finger tracker: ${this.vision.info?.ms ?? '?'} ms per hand`;
     this.el.classList.toggle('lost', !S[0].seen && !S[1].seen);
   }
 }

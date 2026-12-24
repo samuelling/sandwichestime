@@ -6,7 +6,7 @@
 import { drawDemo, DEMOS } from '/src/ui/handdemo.js';
 const g = document.getElementById('c').getContext('2d'), Q = new URLSearchParams(location.search);
 if (Q.get('id')) { g.fillStyle = '#2a241e'; g.fillRect(0, 0, 1920, 1080); drawDemo(g, Q.get('id'), +Q.get('t') || 1.5, { x: 0, y: 0, w: 1920, h: 1080 }); window.__done = true; throw 0; }
-const ids = Q.get('set') === 'counter' ? ['c_open', 'c_pinch', 'c_grab', 'c_far', 'c_up', 'c_range'] : Q.get('set') === 'grab' ? ['grab', 'c_grab'] : ['open', 'pinch', 'push', 'range'], cols = 4;
+const ids = Q.get('set') === 'counter' ? ['c_open', 'c_wipe', 'c_pinch', 'c_grab'] : Q.get('set') === 'grab' ? ['grab', 'c_grab'] : ['open', 'pinch', 'push', 'range'], cols = 4;
 const W = 1920 / cols, H = 1080 / ids.length;
 ids.forEach((id, row) => { const D = DEMOS[id];
   for (let c = 0; c < cols; c++) { const t = [0.5, 0.45, 0.4, 0.75][c] * D.len * (c === 0 ? 1 : 1) + (c === 0 ? 0 : 0);

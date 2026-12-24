@@ -2,7 +2,7 @@
 // camera at the origin looking down -z, x to the right of the unmirrored picture, y up, cm), plus synthetic hands
 // for the counter mapping. Run at ?input=webcam&webcammap=counter&fakecam=1&calib=off.
 (async () => {
-  const S = window.__sandwich, THREE = await import('three'), { POSE } = await import('/src/interact/hand.js');
+  const S = window.__sandwich, THREE = await import('three');
   const raf = () => new Promise(r => requestAnimationFrame(r)), ms = () => performance.now();
   const sleep = async t => { const t0 = ms(); while (ms() - t0 < t) await raf(); };
   const until = async (f, t = 20000) => { const t0 = ms(); while (!f()) { if (ms() - t0 > t) return false; await raf(); } return true; };
@@ -18,15 +18,11 @@
     return { faceLandmarks: [[]], facialTransformationMatrixes: [{ rows: 4, columns: 4, data: Array.from(M.elements) }] };
   };
   // hands at rest, palm down (as in the counter test)
-  const F = 1.2, ASP = 1280 / 720;
-  const synth = (side, X) => { const m = side === 'R' ? -1 : 1;
-    const wl = POSE.OPEN.map(a => ({ x: -a[0] * m, y: -a[2], z: -a[1] }));
-    const pc = [0, 5, 17].reduce((q, i) => ({ x: q.x + wl[i].x / 3, y: q.y + wl[i].y / 3, z: q.z + wl[i].z / 3 }), { x: 0, y: 0, z: 0 });
-    const lm = wl.map(p => { const W = { x: -X + p.x - pc.x, y: 0.06 + p.y - pc.y, z: 0.55 + p.z - pc.z }; return { x: 0.5 + F * W.x / (W.z * ASP), y: 0.5 + F * W.y / W.z, z: 0 }; });
-    return { lm, wl, label: side === 'R' ? 'Left' : 'Right' }; };
+  const Y = await import('/tools/tests/synth.js'), CF = await import('/src/interact/counterframe.js');
+  const synth = (side, X) => Y.overCounter(side, { X, Y: 0, Z: 0, yaw: side === 'L' ? -0.2 : 0.2 }, CF.FRONT_CAMERA, [0, 0.12, 0.55]);
   let run = true;
   (function pump() { if (!run) return; const hs = [synth('L', -0.13), synth('R', 0.13)];
-    window.__fakeHands({ landmarks: hs.map(h => h.lm), worldLandmarks: hs.map(h => h.wl), handednesses: hs.map(h => [{ categoryName: h.label }]) });
+    window.__fakeHands(Y.result(hs));
     window.__fakeFace(faceResult()); requestAnimationFrame(pump); })();
   const ev = t => S.logger.events.filter(e => e.type === t);
   const view = () => { const e = new THREE.Euler().setFromQuaternion(S.camera.quaternion, 'YXZ'); return { yaw: e.y, pitch: e.x, x: S.camera.position.x, z: S.camera.position.z }; };

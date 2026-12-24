@@ -1,82 +1,72 @@
-// The counter mapping, end to end, with synthetic hands: palm-down hands at real 3D positions in front of a
-// pinhole camera (at the top of a laptop screen, looking straight ahead), projected into MediaPipe-style results.
-// Runs the five-pose calibration, then checks the mapping and does real work with it.
+// The counter mapping, end to end, with generated hands (synth.js): palm-down hands at real 3D places in front of a
+// pinhole camera whose lens and tilt the page does not know. Runs the calibration (hover, wipe, pinch, grab), then
+// checks that hands go where the participant's own directions say, and does real work with them.
 // Run in the page (see tools/test_controls.py counter) at ?input=webcam&fakecam=1&calib=full&webcammap=counter.
+// VIEW: 'front' (on the screen, tipped down), 'overhead' (above the counter, picture top toward the participant) or
+// 'side' (off to the left, looking across).
 (async () => {
-  const S = window.__sandwich, WH = S.webcamHands, { POSE } = await import('/src/interact/hand.js');
+  const VIEW = '__VIEW__'.startsWith('__') ? 'front' : '__VIEW__';
+  const S = window.__sandwich, WH = S.webcamHands, Y = await import('/tools/tests/synth.js'), CF = await import('/src/interact/counterframe.js');
   const raf = () => new Promise(r => requestAnimationFrame(r)), ms = () => performance.now();
   const sleep = async t => { const t0 = ms(); while (ms() - t0 < t) await raf(); };
   const until = async (f, t = 60000) => { const t0 = ms(); while (!f()) { if (ms() - t0 > t) return false; await raf(); } return true; };
   const out = window.__cout = {}, check = (name, ok, info) => { out[name] = { ok: !!ok, ...(info !== undefined ? { info } : {}) }; };
   const r3 = x => (x == null ? x : +(+x).toFixed(3));
-  // camera: focal length in image heights, 16:9 picture. Real hand state: X to the participant's right, Y down
-  // from the camera, Z away from the camera (metres); yaw = turning the hand about the vertical.
-  const F = 1.2, ASP = 1280 / 720, REST = { Y: 0.06, Z: 0.55 }, X0 = 0.13;
-  const state = { L: { X: -X0, ...REST, pinch: 0, fist: 0, yaw: 0, on: true }, R: { X: X0, ...REST, pinch: 0, fist: 0, yaw: 0, on: true } };
-  let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296, gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(6.2832 * rnd());
-  function synth(side, st) {
-    const m = side === 'R' ? -1 : 1, c = Math.cos(st.yaw), s = Math.sin(st.yaw);
-    // palm down, fingers toward the camera, thumbs inward; axes as the (unmirrored) camera sees them: x = participant's left
-    const wl = POSE.OPEN.map((a, i) => { const b = POSE.PINCH[i], f = POSE.FIST[i], p = [0, 1, 2].map(j => { const q = a[j] + (b[j] - a[j]) * st.pinch; return q + (f[j] - q) * st.fist; });
-      const x = -p[0] * m, y = -p[2], z = -p[1]; return { x: x * c + z * s, y, z: -x * s + z * c }; });
-    const pc = [0, 5, 17].reduce((q, i) => ({ x: q.x + wl[i].x / 3, y: q.y + wl[i].y / 3, z: q.z + wl[i].z / 3 }), { x: 0, y: 0, z: 0 });
-    const nx = 0.0008 * gauss(), ny = 0.0008 * gauss();
-    const lm = wl.map(p => { const W = { x: -st.X + p.x - pc.x, y: st.Y + p.y - pc.y, z: st.Z + p.z - pc.z }; return { x: 0.5 + F * W.x / (W.z * ASP) + nx, y: 0.5 + F * W.y / W.z + ny, z: 0 }; });
-    return { lm, wl, label: side === 'R' ? 'Left' : 'Right' };
-  }
+  // where the camera stands: its axes seen from the participant (right, up, toward them), and the hands' resting place in front of it
+  const D = Math.PI / 180, frame = (up, right) => { const n = v => Math.hypot(...v), u = up.map(x => x / n(up)), d = right.reduce((s, x, i) => s + x * u[i], 0), q = right.map((x, i) => x - d * u[i]), r = q.map(x => x / n(q)); return [...r, ...u, r[1] * u[2] - r[2] * u[1], r[2] * u[0] - r[0] * u[2], r[0] * u[1] - r[1] * u[0]]; };
+  const CAM = { front: { M: frame([0, -Math.cos(28 * D), -Math.sin(28 * D)], [-1, 0.03, 0.12]), c0: [0.02, 0.05, 0.56] }, overhead: { M: frame([0.05, 0.1, -1], [-1, 0.06, 0]), c0: [0, 0.02, 0.7] }, side: { M: frame([0, -Math.cos(35 * D), -Math.sin(35 * D)], [-0.8, 0, 0.6]), c0: [0.02, 0.05, 0.75] } }[VIEW];
+  const REST = { Y: 0, Z: 0 }, X0 = 0.13, blank = { ...REST, pinch: 0, fist: 0, yaw: 0, pitch: -0.12, roll: 0, on: true };      // X right, Y up, Z forward (m)
+  const state = { L: { ...blank, X: -X0 }, R: { ...blank, X: X0 } };
   let run = true;
-  (function pump() { if (!run) return; const hs = ['L', 'R'].filter(s => state[s].on).map(s => synth(s, state[s]));
-    window.__fakeHands({ landmarks: hs.map(h => h.lm), worldLandmarks: hs.map(h => h.wl), handednesses: hs.map(h => [{ categoryName: h.label }]) }); requestAnimationFrame(pump); })();
+  (function pump() { if (!run) return; const hs = ['L', 'R'].filter(s => state[s].on).map(s => Y.overCounter(s, { ...state[s], yaw: state[s].yaw + (s === 'L' ? -0.2 : 0.2) }, CAM.M, CAM.c0)); window.__fakeHands(Y.result(hs)); requestAnimationFrame(pump); })();
   const both = f => { f(state.L, -1); f(state.R, 1); };
   const ramp = async (st, key, to, t = 400) => { const from = st[key], a = ms(); for (;;) { const u = Math.min(1, (ms() - a) / t); st[key] = from + (to - from) * u * u * (3 - 2 * u); if (u >= 1) break; await raf(); } await sleep(250); };
   const step = id => until(() => WH.calView?.id === id && WH.calView.phase === 'do', 70000);
 
-  // ---- calibration: rest, pinch, reach forward, raise, sweep ----
-  check('calibration starts with the counter poses', await until(() => WH.calView?.id === 'open', 30000) && WH.calView.n === 6 && WH.mapping === 'counter', WH.calView?.n);
+  // ---- calibration: hover, wipe, pinch, grab ----
+  check('calibration starts with the counter poses', await until(() => WH.calView?.id === 'open', 30000) && WH.calView.n === 4 && WH.mapping === 'counter', WH.calView?.n);
   check('rest pose demonstrated over a counter', await until(() => WH.demosShown?.[0] === 'open') && WH.calView.demoId === 'c_open', WH.calView?.demoId);
+  await step('wipe');
+  { const t0 = ms(); while (WH.calView?.id === 'wipe' && ms() - t0 < 30000) { const t = (ms() - t0) / 1000, w = Math.min(1, t), th = 2 * Math.PI * t / 1.9; both((s, m) => { s.X = m * (X0 + w * 0.13 * (0.35 + Math.sin(th))); s.Z = w * 0.10 * (0.6 - Math.cos(th)); s.Y = 0.004 * Math.sin(1.7 * th); }); await raf(); }
+    both((s, m) => { s.X = m * X0; s.Z = 0; s.Y = 0; }); }
   await step('pinch'); both(s => (s.pinch = 1));
   await step('grab'); both(s => { s.pinch = 0; s.fist = 1; });
-  await step('far'); both(s => (s.fist = 0)); await sleep(300); await Promise.all([ramp(state.L, 'Z', 0.40, 600), ramp(state.R, 'Z', 0.40, 600)]);
-  await step('up'); await Promise.all([ramp(state.L, 'Z', REST.Z, 500), ramp(state.R, 'Z', REST.Z, 500)]); await Promise.all([ramp(state.L, 'Y', -0.12, 600), ramp(state.R, 'Y', -0.12, 600)]);
-  await step('range'); await Promise.all([ramp(state.L, 'Y', REST.Y, 500), ramp(state.R, 'Y', REST.Y, 500)]);
-  { const tr = ms(), K_ = [[0, X0], [1.0, 0.30], [1.9, 0.30], [3.1, 0.02], [4.0, 0.02], [5.0, X0]];
-    const at = x => { x %= 5; let i = 0; while (i < K_.length - 2 && x > K_[i + 1][0]) i++; const f = Math.min(1, Math.max(0, (x - K_[i][0]) / (K_[i + 1][0] - K_[i][0]))); return K_[i][1] + (K_[i + 1][1] - K_[i][1]) * f * f * (3 - 2 * f); };
-    while (WH.calView?.id === 'range' && ms() - tr < 30000) { const q = at((ms() - tr) / 1000); state.L.X = -q; state.R.X = q; await raf(); }
-    state.L.X = -X0; state.R.X = X0; }
+  await until(() => WH.calView?.id === 'done' || !WH.calibrating, 40000); both(s => (s.fist = 0));
   await until(() => !WH.calibrating, 20000);
-  const cal = WH.cal, C = cal.counter, fbc = cal.fallback?.counter;
-  check('calibrated: every counter pose measured', cal.source === 'calibrated' && fbc && !fbc.rest.some(Boolean) && !fbc.axes.some(Boolean) && !fbc.lat && !cal.fallback.pinch.some(Boolean) && !cal.fallback.grab.some(Boolean), [fbc, cal.fallback.grab]);
-  check('forward = hand grows (and drops in the picture); up = hand rises in the picture', C.aF.every(a => a[1] > 0.2 && a[0] > 0) && C.aU.every(a => a[0] < -0.2 && Math.abs(a[1]) < 0.1), { aF: C.aF.map(a => a.map(r3)), aU: C.aU.map(a => a.map(r3)) });
-  check('level hands measured as level', Math.abs(C.pitch) < 0.12, r3(C.pitch));
+  const cal = WH.cal, C = cal.counter, fb = cal.fallback;
+  check('calibrated: every counter pose measured', cal.source === 'calibrated' && fb && !fb.hover && !fb.reach && !fb.pinch.some(Boolean) && !fb.grab.some(Boolean), fb);
+  const turn = (A, B) => { const Q = CF.times(A, CF.turned(B)); return Math.acos(Math.min(1, (Q[0] + Q[4] + Q[8] - 1) / 2)) / D; }, upOff = Math.acos(Math.min(1, [3, 4, 5].reduce((s, k) => s + C.M[k] * CAM.M[k], 0))) / D;
+  check('it found which way is up, forward and sideways for this camera', turn(C.M, CAM.M) < 10 && upOff < 7, { off_deg: r3(turn(C.M, CAM.M)), up_off_deg: r3(upOff), tilt_added_by_wiping: cal.measured.tilt });
+  out['(tracker answers per second)'] = { ok: true, info: r3(WH.rate) };
+  check('reach measured: a comfortable wipe spans the counter', C.g[0] > 1.8 && C.g[0] < 3.5 && C.g[2] > 1.8 && C.g[2] < 3.5 && Math.max(C.g[0] / C.g[2], C.g[2] / C.g[0]) < 1.36, C.g.map(r3));
   check('saved for this participant, separately from the upright mapping', WH.calKey.includes(':counter:') && !!WH.savedCal());
   await until(() => S.logger?.recording, 20000); await sleep(800);
 
   // ---- the mapping ----
-  const P = i => WH.st[i].P, R = S.hands[1], Lh = S.hands[0], body = S.body;
+  const P = i => WH.st[i].P, R = S.hands[1], Lh = S.hands[0], body = S.body, V3 = S.camera.position.constructor;
   const near = (a, b, tol) => Math.abs(a - b) < tol;
-  check('rest pose: hands over the near edge of the counter, at hover height', near(P(1).z, -0.1, 0.03) && near(P(1).y, 0.91 + 0.12, 0.02) && near(P(0).z, -0.1, 0.03) && P(1).x - body.x > 0.12 && P(0).x - body.x < -0.12, [P(0).toArray().map(r3), P(1).toArray().map(r3)]);
-  check('palm down, thumbs inward, fingers pointing away from the body', new S.camera.position.constructor(0, 0, 1).applyQuaternion(R.quat).y > 0.7 && R.joints[4].x < R.joints[17].x && Lh.joints[4].x > Lh.joints[17].x && R.joints[12].z < R.joints[0].z - 0.05,
-    [r3(new S.camera.position.constructor(0, 0, 1).applyQuaternion(R.quat).y)]);
-  await ramp(state.R, 'Z', 0.40, 600); await sleep(500);
-  const farP = P(1).clone();
-  check('reaching toward the screen goes to the back of the counter, at the same height', near(farP.z, -0.5, 0.04) && near(farP.y, 1.03, 0.03), farP.toArray().map(r3));
-  await ramp(state.R, 'Z', 0.47, 400); await sleep(500);
-  check('half way: the height stays put (forward and up do not leak into each other)', near(P(1).y, 1.03, 0.03) && P(1).z < -0.2 && P(1).z > -0.4, P(1).toArray().map(r3));
-  await ramp(state.R, 'Z', REST.Z, 400); await ramp(state.R, 'Y', -0.12, 500); await sleep(500);
-  check('raising the hand raises it to shelf height, without moving it forward', near(P(1).y, 1.58, 0.05) && near(P(1).z, -0.1, 0.05), P(1).toArray().map(r3));
-  await ramp(state.R, 'Y', REST.Y, 400); await sleep(300);
+  check('hands are their own side', WH.vision.track.hands.every((h, i) => h && h.side === i) && P(1).x > P(0).x + 0.3);
+  check('rest pose: hands over the near edge of the counter, at hover height', near(P(1).z, -0.1, 0.06) && near(P(1).y, 0.91 + 0.12, 0.04) && near(P(0).z, -0.1, 0.06) && P(1).x - body.x > 0.12 && P(0).x - body.x < -0.12, [P(0).toArray().map(r3), P(1).toArray().map(r3)]);
+  check('palm down, thumbs inward, fingers pointing away from the body', new V3(0, 0, 1).applyQuaternion(R.quat).y > 0.8 && R.joints[4].x < R.joints[17].x && Lh.joints[4].x > Lh.joints[17].x && R.joints[12].z < R.joints[0].z - 0.05, [r3(new V3(0, 0, 1).applyQuaternion(R.quat).y)]);
+  // a straight movement of the real hand -> the same direction in the kitchen
+  const go = async (key, by, name, want, tol = 14) => { await sleep(400); const a = P(1).clone(); await ramp(state.R, key, state.R[key] + by, 600); await sleep(600); const d = P(1).clone().sub(a), n = d.clone().normalize(), off = Math.acos(Math.min(1, n.dot(want))) / D; check(name, off < tol && d.length() > 1.2 * Math.abs(by), [`${r3(off)}° off`, d.toArray().map(r3)]); await ramp(state.R, key, state.R[key] - by, 500); };
+  await go('Z', 0.13, 'reaching toward the screen goes to the back of the counter, at the same height', new V3(0, 0, -1));
+  await go('Y', 0.18, 'raising the hand raises it, without moving it forward or sideways', new V3(0, 1, 0), 16);      // the page does not know this camera's lens (73 degrees; it assumes 63), which tilts "up" a little
+  await go('X', 0.10, 'moving right goes right', new V3(1, 0, 0));
+  { state.R.Z = 0.06; state.R.X = X0 + 0.06; await sleep(700); const a = P(1).clone(); state.R.X = X0 - 0.02; state.R.Z = 0.0; await sleep(700); const d = P(1).clone().sub(a); check('a diagonal stays a diagonal', Math.abs(Math.atan2(d.z, -d.x) / D - Math.atan2(0.06, 0.08) / D) < 14, d.toArray().map(r3)); state.R.X = X0; await sleep(400); }
 
-  // drive a hand to a world point by adjusting the real hand (a few corrective steps, like a person looking at the screen)
+  // drive a hand to a world point the way a person does: glide there, look, correct
   const goto = async (side, target, tol = 0.012) => {
     const i = side === 'L' ? 0 : 1, st = state[side];
-    for (let n = 0; n < 60; n++) {
-      await sleep(120); const e = target.clone().sub(P(i));
-      if (e.length() < tol) return true;
-      st.X += 0.8 * e.x / 2.2; st.Z += 0.8 * e.z / 2.67; st.Y -= 0.8 * e.y / 3.06;
+    for (let n = 0; n < 14; n++) {
+      const e = target.clone().sub(P(i)), far = e.length(); if (n && far < tol) return true;
+      const a = { X: st.X, Y: st.Y, Z: st.Z }, b = { X: st.X + 0.95 * e.x / C.g[0], Y: st.Y + 0.95 * e.y / C.g[1], Z: st.Z - 0.95 * e.z / C.g[2] }, t0 = ms(), T = 260 + 500 * Math.min(1, far);
+      for (;;) { const u = Math.min(1, (ms() - t0) / T), w = u ** 3 * (10 - 15 * u + 6 * u * u); for (const k in a) st[k] = a[k] + (b[k] - a[k]) * w; if (u >= 1) break; await raf(); }
+      await sleep(260);
     }
-    return false;
+    return target.distanceTo(P(i)) < tol;
   };
-  const V3 = S.camera.position.constructor, T = S.L.task, pos = e => (e ? e.root.getWorldPosition(new V3()) : new V3(NaN, NaN, NaN)), ev = type => S.logger.events.filter(e => e.type === type);
+  const T = S.L.task, pos = e => (e ? e.root.getWorldPosition(new V3()) : new V3(NaN, NaN, NaN)), ev = type => S.logger.events.filter(e => e.type === type);
 
   // the left hand works on the left of the counter, as a person would; the right one waits out of its way
   const L = state.L, Lh_ = Lh;
@@ -84,7 +74,7 @@
   // 1) the clip: hover over it, pinch, carry, lower to put it down
   await goto('L', pos(T.bag.clip).add(new V3(0, 0.08, 0)), 0.005);
   check('hovering a little above the clip offers it', Lh.hover?.id === 'bread_clip', Lh.hover?.id);
-  const seenHint = []; let watch = true; (async () => { while (watch) { seenHint.push([Lh.pickHint?.id ?? '-', r3(WH.st[0].pinchD), Lh.pinch, JSON.stringify(Lh.pickWhy)]); await raf(); } })();
+  const seenHint = []; let watch = true; (async () => { while (watch) { seenHint.push([Lh.pickHint?.id ?? '-', r3(WH.st[0].G.L), Lh.pinch, JSON.stringify(Lh.pickWhy)]); await raf(); } })();
   await ramp(L, 'pinch', 1); watch = false;
   check('pinch takes the clip and opens the bag', Lh.holding?.id === 'bread_clip' && ev('bag_open').length === 1, [Lh.holding?.id, seenHint.filter((x, k, a) => !k || x[0] !== a[k - 1][0] || x[2] !== a[k - 1][2])]);
   if (Lh.holding?.id !== 'bread_clip') { run = false; return JSON.stringify({ pass: false, out, errors: window.__errors || null, trace: seenHint.slice(0, 12) }); }     /* the rest depends on it */
@@ -92,13 +82,13 @@
   await goto('L', spot.clone().setY(1.05), 0.02);
   check('carried away from the bag', Lh.holding?.id === 'bread_clip', [Lh.holding?.id, P(0).toArray().map(r3)]);
   const yCarry = pos(Lh.holding).y;
-  await goto('L', spot.clone().setY(0.9), 0.02); await sleep(300);
+  await goto('L', spot.clone().setY(0.855), 0.02); await sleep(300);
   check('lowering the hand sets it down on the counter (pressed)', Lh.press && yCarry - pos(Lh.holding).y > 0.06, [r3(yCarry), r3(pos(Lh.holding).y)]);
-  L.Y -= 0.01 / 3.06; await sleep(400);      // ~1 cm back up in the kitchen
+  await ramp(L, 'Y', L.Y + 0.01 / C.g[1], 150); await sleep(300);      // ~1 cm back up in the kitchen
   const stillDown = Lh.press;
   await goto('L', spot.clone().setY(0.99), 0.02); await sleep(200);
   check('stays down when easing up a little, lifts when raised clear', stillDown && !Lh.press, [stillDown, Lh.press, r3(P(0).y), r3(WH.st[0].lift), WH.st[0].pressed, r3(Lh.grip.y), r3(pos(Lh.holding).y)]);
-  await goto('L', spot.clone().setY(0.9), 0.02); await ramp(L, 'pinch', 0); await sleep(400);
+  await goto('L', spot.clone().setY(0.855), 0.02); await ramp(L, 'pinch', 0); await sleep(400);
   check('opening the hand lets go; the clip is on the counter', !Lh.holding && T.bag.clip.restingOn === 'counter', T.bag.clip.restingOn);
 
   // 2) a slice from the open bag onto the plate
@@ -136,9 +126,10 @@
   L.yaw = 0; await goto('L', new V3(body.x - 0.3, 1.03, -0.1), 0.03);
 
   // 4) a fist on the jelly lid: a whole-hand grab, then turning the hand unscrews it
-  const J = T.jelly, side = pos(J).x > body.x ? 'R' : 'L', Hs = side === 'R' ? R : Lh, Hst = state[side], other = state[side === 'R' ? 'L' : 'R'];
+  const J = T.jelly, side = 'R', Hs = side === 'R' ? R : Lh, Hst = state[side], other = state[side === 'R' ? 'L' : 'R'];
   other.X = side === 'R' ? -0.24 : 0.24; await sleep(300);
   const jlid = pos(J).add(new V3(0, J.geom.rimY + 0.03, 0));
+  for (let n = 0; n < 6 && Math.abs(jlid.x - body.targetX) > 0.4; n++) { body.step(0.35 * Math.sign(jlid.x - body.targetX), S.world.bus); await sleep(700); }      // walk over to it first (A / D)
   let jopen = false; const before = ev('grasp').length; let dir2 = 1;
   for (let k = 0; k < 5 && !jopen; k++) {
     await ramp(Hst, 'yaw', -dir2 * 0.8, 250);
@@ -157,8 +148,15 @@
   Hst.yaw = 0; Hst.X = side === 'R' ? X0 : -X0; Hst.Y = REST.Y; Hst.Z = REST.Z; other.X = side === 'R' ? -X0 : X0; await sleep(500);
 
   // 5) reaching well past the end of the counter steps sideways
-  const x0 = body.targetX; state.R.X = 0.38; await until(() => body.targetX !== x0, 6000);
+  const x0 = body.targetX; state.R.X = X0 + 0.22; await until(() => body.targetX !== x0, 6000);
   check('reaching far to the side steps that way', body.targetX > x0, [x0, body.targetX]);
+
+  // 6) nobody calibrated (skipped, or calib=off): the counter goes under the hands where they first hover quietly
+  both((s, m) => Object.assign(s, { ...blank, X: m * (X0 + 0.05) })); body.targetX = body.x = 0; await sleep(300);
+  WH.applyCal(WH.defaultCal()); WH.seated = false; WH._hov = null;
+  const sat = await until(() => WH.seated, 8000); await sleep(700); const rest = [P(0).clone(), P(1).clone()];
+  check('without a calibration, the counter is put where the hands first hover', sat && near(rest[0].z, -0.1, 0.05) && near(rest[1].z, -0.1, 0.05) && near(rest[0].y, 1.03, 0.05) && near(rest[1].y, 1.03, 0.05) && rest[0].x < -0.12 && rest[1].x > 0.12, rest.map(p => p.toArray().map(r3)));
+  await go('Z', 0.13, 'and forward is still farther', new V3(0, 0, -1), 25);
   run = false;
   return JSON.stringify({ pass: Object.values(out).every(o => o.ok), out, errors: window.__errors || null });
 })()

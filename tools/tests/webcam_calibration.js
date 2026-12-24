@@ -1,35 +1,27 @@
-// Walks synthetic hands through the guided webcam calibration and checks what it derives.
+// Walks generated hands (synth.js) through the guided webcam calibration of the upright mapping and checks what it
+// derives. (The counter mapping's calibration is covered by webcam_counter.js.)
 // Run in the page (see tools/test_controls.py calibration) at ?input=webcam&fakecam=1&calib=auto.
 // PHASE: 'full' (first visit: all four poses, then use the result), 'quick' (saved calibration: one check),
 //        'onehand' (only the right hand ever shows up), 'skip' (Skip calibration -> standard settings).
 (async () => {
   const PHASE = '__PHASE__';
-  const S = window.__sandwich, THREE = await import('three'), WH = S.webcamHands, { POSE, curlOf } = await import('/src/interact/hand.js'), { WEBCAM_DEFAULTS: D } = await import('/src/interact/webcam.js');
+  const S = window.__sandwich, THREE = await import('three'), WH = S.webcamHands, Y = await import('/tools/tests/synth.js'), { WEBCAM_DEFAULTS: D } = await import('/src/interact/webcam.js');
   const raf = () => new Promise(r => requestAnimationFrame(r)), ms = () => performance.now();
   const sleep = async t => { const t0 = ms(); while (ms() - t0 < t) await raf(); };
   const until = async (f, t = 60000) => { const t0 = ms(); while (!f()) { if (ms() - t0 > t) return false; await raf(); } return true; };
-  const aspect = 1280 / 720, out = {}, check = (name, ok, info) => { out[name] = { ok: !!ok, ...(info !== undefined ? { info } : {}) }; };
+  const out = {}, check = (name, ok, info) => { out[name] = { ok: !!ok, ...(info !== undefined ? { info } : {}) }; };
   const r3 = x => (x == null ? x : +x.toFixed(3));
-  // seeded noise: the whole hand jitters together in the image, like a real tracker at rest
-  let seed = 12345; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296, gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(6.2832 * rnd());
-  const NOISE = 0.0015, K0 = 1.5, PUSH = Math.log(1.3);
+  const NOISE = 0.0015, K0 = 1.8, PUSH = Math.log(1.3);
   // hands given directly in the camera picture as displayed: (u, v) palm centre, k = image scale, pinch 0..1
   const state = { L: { u: 0.36, v: 0.55, k: K0, pinch: 0, fist: 0, on: PHASE !== 'onehand' }, R: { u: 0.64, v: 0.55, k: K0, pinch: 0, fist: 0, on: true } };
-  const shape = (side, pinch, fist = 0) => POSE.OPEN.map((a, i) => { const b = POSE.PINCH[i], f = POSE.FIST[i], m = side === 'R' ? -1 : 1, q = [0, 1, 2].map(j => a[j] + (b[j] - a[j]) * pinch + (f[j] - a[j] - (b[j] - a[j]) * pinch) * fist); return { x: -q[0] * m, y: -q[1], z: q[2] }; });
-  const gap = wl => Math.hypot(wl[4].x - wl[8].x, wl[4].y - wl[8].y, wl[4].z - wl[8].z) / Math.hypot(wl[9].x - wl[0].x, wl[9].y - wl[0].y, wl[9].z - wl[0].z);
-  function synth(side, st) {
-    const wl = shape(side, st.pinch, st.fist), nx = NOISE * gauss(), ny = NOISE * gauss();
-    const pc = [0, 5, 17].reduce((p, i) => ({ x: p.x + wl[i].x / 3, y: p.y + wl[i].y / 3 }), { x: 0, y: 0 });
-    const lm = wl.map(p => ({ x: 1 - st.u + nx + st.k * (p.x - pc.x) / aspect, y: st.v + ny + st.k * (p.y - pc.y), z: 0 }));
-    return { lm, wl, label: side === 'R' ? 'Left' : 'Right' };       /* MediaPipe labels as if the image were mirrored */
-  }
+  const gap = p => { const J = Y.joints(p, 0); return Math.hypot(...[0, 1, 2].map(i => J[4][i] - J[8][i])); };
+  const synth = (side, st) => Y.toScreen(side, { u: st.u, v: st.v, k: st.k, pinch: st.pinch, fist: st.fist, noise: NOISE });
   let run = true;
   (function pump() { if (!run) return; const hs = ['L', 'R'].filter(s => state[s].on).map(s => synth(s, state[s]));
-    window.__fakeHands({ landmarks: hs.map(h => h.lm), worldLandmarks: hs.map(h => h.wl), handednesses: hs.map(h => [{ categoryName: h.label }]) }); requestAnimationFrame(pump); })();
+    window.__fakeHands(Y.result(hs)); requestAnimationFrame(pump); })();
   const both = f => { f(state.L); f(state.R); };
-  // this "participant" pinches loosely: fingertips stop short, at a gap the standard threshold (0.3) does not count as a pinch
-  let PINCH = 1; for (let p = 1; p > 0; p -= 0.01) if (gap(shape('R', p)) >= 0.36) { PINCH = p; break; }
-  const gOpen = gap(shape('R', 0)), gPinch = gap(shape('R', PINCH));
+  // this "participant" pinches loosely: the fingertips stop 25 mm apart (they are 13 mm apart when they touch)
+  let PINCH = 1; for (let p = 1; p > 0; p -= 0.01) if (gap(p) >= 0.025) { PINCH = p; break; }
   const step = id => until(() => WH.calView?.id === id, 70000);
   const parked = () => S.hands.every(h => !h.tracked && !h.pinch && !h.holding);
   const stored = () => { try { return JSON.parse(localStorage.getItem(WH.calKey)); } catch { return null; } };
@@ -38,14 +30,14 @@
     check('calibration screen is up', await until(() => WH.calibrating && !document.querySelector('#handcal').hidden, 20000));
     document.querySelector('#handcal .skipall').click();
     await until(() => !WH.calibrating, 8000);
-    check('Skip calibration: standard settings, nothing saved', WH.cal.source === 'default' && WH.cal.pOn[0] === D.pOn[0] && WH.cal.box.u0 === D.box.u0 && !stored() && document.querySelector('#handcal').hidden, WH.cal.source);
+    check('Skip calibration: standard settings, nothing saved', WH.cal.source === 'default' && WH.cal.grasp[0].pinch[0] === D.grasp[0].pinch[0] && WH.cal.box.u0 === D.box.u0 && !stored() && document.querySelector('#handcal').hidden, WH.cal.source);
     check('the trial still starts', await until(() => S.logger?.recording, 20000));
   } else if (PHASE === 'quick') {
     const saved = stored();
     check('a saved calibration exists for this participant', !!saved && saved.source === 'calibrated');
     check('quick check: one step', await step('check') && WH.calView.n === 1 && WH.calView.quick, WH.calView && [WH.calView.id, WH.calView.n]);
     await until(() => !WH.calibrating, 30000);
-    check('saved calibration is reused', WH.cal.source === 'saved' && saved && WH.cal.pOn[1] === saved.pOn[1] && WH.cal.box.u0 === saved.box.u0 && WH.cal.liftGain[0] === saved.liftGain[0], WH.cal.source);
+    check('saved calibration is reused', WH.cal.source === 'saved' && saved && WH.cal.grasp[1].pinch[0] === saved.grasp[1].pinch[0] && WH.cal.box.u0 === saved.box.u0 && WH.cal.liftGain[0] === saved.liftGain[0], WH.cal.source);
     const c = S.logger.calibration.filter(e => e.calType === 'webcam_hands' || e.type === 'webcam_hands' || e.data?.type === 'webcam_hands');
     check('logged as a quick calibration', JSON.stringify(S.logger.calibration).includes('"mode":"quick"'), c.length);
   } else if (PHASE === 'wobbly') {
@@ -64,7 +56,7 @@
     document.querySelector('#handcal .skipall').click();
     await until(() => !WH.calibrating, 8000);
     const c = WH.cal, ev = S.logger.calibration.filter(e => JSON.stringify(e).includes('webcam_hands')).at(-1), steps = ev?.steps || ev?.data?.steps || {};
-    check('the left hand borrows the right hand\'s pinch', c.pOn[0] === c.pOn[1] && c.fallback.pinch[0] && !c.fallback.pinch[1] && steps.open === 'ok' && steps.pinch === 'ok', [c.pOn.map(r3), c.fallback.pinch, steps]);
+    check('the left hand borrows the right hand\'s pinch', c.grasp[0].pinch[0] === c.grasp[1].pinch[0] && c.fallback.pinch[0] && !c.fallback.pinch[1] && steps.open === 'ok' && steps.pinch === 'ok', [c.grasp.map(g => r3(g.pinch[0])), c.fallback.pinch, steps]);
   } else {
     // ---- the four poses ----
     // record, per step, which phases were shown and whether anything was measured during the demo
@@ -101,21 +93,20 @@
     const hs = PHASE === 'onehand' ? [1] : [0, 1];
     check('finished, screen closed', !WH.calibrating && document.querySelector('#handcal').hidden && cal.source === 'calibrated', [cal.source, dur.toFixed(1) + ' s']);
     check('every pose was measured', fb.pinch && !fb.pinch[1] && !fb.grab[1] && !fb.push[1] && !fb.range && (PHASE === 'onehand' || (!fb.pinch[0] && !fb.grab[0] && !fb.push[0])), fb);
-    const cFist = curlOf(shape('R', 0, 1)), cOpen = curlOf(shape('R', 0, 0)), cLoose = curlOf(shape('R', PINCH, 0));
-    check('grab threshold sits between this hand\'s fist and open hand, clear of a pinch', [0, 1].every(i => cal.gOn[i] > cFist + 0.05 && cal.gOn[i] < cal.gOff[i] - 0.05 && cal.gOff[i] < cOpen - 0.2) && cal.gOn[1] < cLoose - 0.05, [cal.gOn.map(r3), cal.gOff.map(r3), r3(cFist), r3(cLoose), r3(cOpen)]);
-    check('open and closed gaps match the hand shown', hs.every(i => Math.abs(me.open[i] - gOpen) < 0.02 && Math.abs(me.closed[i] - gPinch) < 0.02), [me.open.map(r3), me.closed.map(r3), r3(gOpen), r3(gPinch)]);
-    check('pinch threshold sits between this hand\'s closed and open gap', [0, 1].every(i => cal.pOn[i] > gPinch + 0.03 && cal.pOn[i] < cal.pOff[i] - 0.05 && cal.pOff[i] < gOpen - 0.1), [cal.pOn.map(r3), cal.pOff.map(r3)]);
-    check('this loose pinch is one the standard threshold would miss', gPinch > D.pOn[1] && gPinch < cal.pOn[1], [r3(gPinch), D.pOn[1]]);
+    const between = (z, a, b) => z > a + 0.8 && z < b - 0.3;
+    check('pinch counts from between this hand\'s own open and pinching reading', hs.every(i => between(cal.grasp[i].pinch[0], me.openP[i], me.pinch[i])), [cal.grasp.map(g => r3(g.pinch[0])), me.openP.map(r3), me.pinch.map(r3)]);
+    check('grab counts from between this hand\'s own open hand and fist', hs.every(i => between(cal.grasp[i].grab[0], me.openG[i], me.grab[i])), [cal.grasp.map(g => r3(g.grab[0])), me.openG.map(r3), me.grab.map(r3)]);
+    check('the reader sees the fingertips close and the hand curl', hs.every(i => me.gapPinch[i] < 0.7 * me.gapOpen[i] && me.curlGrab[i] < 0.7 * me.curlOpen[i]), [me.gapOpen.map(r3), me.gapPinch.map(r3), me.curlOpen.map(r3), me.curlGrab.map(r3)]);
     const gain = 0.07 / (0.6 * PUSH);
     check('push depth sets the height gain (touch down at 60% of the push)', hs.every(i => Math.abs(me.push[i] - PUSH) < 0.03) && [0, 1].every(i => Math.abs(cal.liftGain[i] / gain - 1) < 0.12), [me.push.map(r3), cal.liftGain.map(r3), r3(gain)]);
     const bx = { u0: U[0] + 0.02 * (U[1] - U[0]), u1: U[1] - 0.02 * (U[1] - U[0]), v0: V[0] + 0.02 * (V[1] - V[0]), v1: V[1] - 0.02 * (V[1] - V[0]) };
     check('reach box matches the swept area', Object.keys(bx).every(k => Math.abs(cal.box[k] - bx[k]) < 0.035), [Object.values(cal.box).map(r3), Object.values(bx).map(r3)]);
-    check('tracker jitter measured, smoothing set from it', hs.every(i => me.jitter[i] > NOISE / 2 && me.jitter[i] < NOISE * 2) && cal.cutoff >= 0.7 && cal.cutoff <= 2.2 && WH.st[0].fu.minCutoff === cal.cutoff, [me.jitter.map(x => x && +x.toFixed(5)), r3(cal.cutoff)]);
-    if (PHASE === 'onehand') check('with one hand shown, the other borrows its settings', WH.calView === null && cal.pOn[0] === cal.pOn[1] && cal.liftGain[0] === cal.liftGain[1] && fb.pinch[0] && me.open[0] === null, [cal.pOn.map(r3)]);
+    check('tracker jitter measured, smoothing set from it', hs.every(i => me.jitter[i] > NOISE / 20 && me.jitter[i] < NOISE * 2) && cal.cutoff >= 1.0 && cal.cutoff <= 3.0 && WH.st[0].fu.minCutoff === cal.cutoff, [me.jitter.map(x => x && +x.toFixed(5)), r3(cal.cutoff)]);
+    if (PHASE === 'onehand') check('with one hand shown, the other borrows its settings', WH.calView === null && cal.grasp[0].pinch[0] === cal.grasp[1].pinch[0] && cal.liftGain[0] === cal.liftGain[1] && fb.pinch[0] && me.openP[0] === null, [cal.grasp.map(g => r3(g.pinch[0]))]);
     const sv = stored();
-    check('saved for this participant', !!sv && sv.pOn[1] === cal.pOn[1] && sv.box.u0 === cal.box.u0 && WH.calKey.endsWith(':' + S.cfg.participant), WH.calKey);
+    check('saved for this participant', !!sv && sv.grasp[1].pinch[0] === cal.grasp[1].pinch[0] && sv.box.u0 === cal.box.u0 && WH.calKey.endsWith(':' + S.cfg.participant), WH.calKey);
     const ev = S.logger.calibration.find(e => JSON.stringify(e).includes('webcam_hands'));
-    check('calibration is in the log', !!ev && JSON.stringify(ev).includes('"mode":"full"') && JSON.stringify(ev).includes('"pOn"'));
+    check('calibration is in the log', !!ev && JSON.stringify(ev).includes('"mode":"full"') && JSON.stringify(ev).includes('"grasp"'));
 
     // ---- and then it is used ----
     check('trial starts', await until(() => S.logger?.recording, 20000));
@@ -131,10 +122,10 @@
       { const a = now(); while (now() - a < 500) { const f = (now() - a) / 500; state.L.u = 0.36 - 0.1 * f; state.L.v = 0.55 + 0.31 * f; await raf(); } state.L.u = 0.26; state.L.v = 0.86; await wait(300); }      // the left hand moves out of the way, low in the picture (hands that overlap can swap identities; one held at the side edge steps)
       const clipMid = new THREE.Box3().setFromObject(T.bag.clip.root).getCenter(new V3());      /* the middle of the clip, not its origin (which sits at an edge) */
       await aim(clipMid); await arrive(clipMid);
-      { const n = pos(T.bag.clip).project(S.camera); check('with the calibrated box, the hand lands on the clip', R.tracked && R.hover?.id === 'bread_clip', [R.hover?.id, r3(S.body.x), [r3(n.x), r3(n.y)], WH.st[1].ndc.toArray().map(r3), [r3(state.R.u), r3(state.R.v)], R.tracked, R.pinch, WH.st[1].pin, WH.st[1].grb, r3(WH.st[1].curl), r3(WH.st[1].pinchD), WH.cal.gOn.map(r3), WH.cal.pOn.map(r3)]); }
-      const ptr = []; let pw = true; (async () => { while (pw) { ptr.push([R.pickHint?.id ?? '-', R.hover?.id ?? '-', WH.st[1].ndc.toArray().map(r3), r3(WH.st[1].pinchD), R.pinch, R.holding?.id ?? '-', r3(S.body.x), r3(S.camera.rotation.y)]); await raf(); } })();
+      { const n = pos(T.bag.clip).project(S.camera); check('with the calibrated box, the hand lands on the clip', R.tracked && R.hover?.id === 'bread_clip', [R.hover?.id, r3(S.body.x), [r3(n.x), r3(n.y)], WH.st[1].ndc.toArray().map(r3), [r3(state.R.u), r3(state.R.v)], R.tracked, R.pinch, r3(WH.st[1].G.L), WH.st[1].r]); }
+      const ptr = []; let pw = true; (async () => { while (pw) { ptr.push([R.pickHint?.id ?? '-', R.hover?.id ?? '-', WH.st[1].ndc.toArray().map(r3), r3(WH.st[1].G.L), R.pinch, R.holding?.id ?? '-', r3(S.body.x), r3(S.camera.rotation.y)]); await raf(); } })();
       await ramp('pinch', PINCH); pw = false;
-      check('the loose pinch now grabs it', R.holding?.id === 'bread_clip', [R.holding?.id, r3(WH.st[1].pinchD), ptr.filter((x, k, a) => !k || JSON.stringify(x.slice(0, 2).concat(x[4], x[5])) !== JSON.stringify(a[k - 1].slice(0, 2).concat(a[k - 1][4], a[k - 1][5])))]);
+      check('the loose pinch now grabs it', R.holding?.id === 'bread_clip', [R.holding?.id, r3(WH.st[1].G.L), ptr.filter((x, k, a) => !k || JSON.stringify(x.slice(0, 2).concat(x[4], x[5])) !== JSON.stringify(a[k - 1].slice(0, 2).concat(a[k - 1][4], a[k - 1][5])))]);
       await aim(new V3(0.42, 0.91, -0.1)); await arrive(new V3(0.42, 0.91, -0.1));
       const push = async f => { await ramp('k', K0 * Math.exp(f * PUSH), 400); await wait(500); return [R.press, r3(WH.st[1].lift)]; };
       const a = await push(0.42), b = await push(0.75), c = await push(0.5), d = await push(0.25);

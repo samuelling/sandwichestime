@@ -105,16 +105,10 @@ Object.assign(DEMOS, {
     at: t => { const p = seg(t, 0.35, 0.85) * (1 - seg(t, 2.45, 2.85)); return { hands: both(() => ({ pinch: p })), ring: seg(t, 0.95, 2.0), check: t > 2.0 && t < 2.45, spark: p > 0.95 }; } },
   c_grab: { len: 2.9, scene: 'counter', caption: 'palms down · close the whole hand, as if around a jar · hold it',
     at: t => { const f = seg(t, 0.35, 0.85) * (1 - seg(t, 2.45, 2.85)); return { hands: both(() => ({ fist: f })), ring: seg(t, 0.95, 2.0), check: t > 2.0 && t < 2.45 }; } },
-  c_far: { len: 3.1, scene: 'counter', caption: 'same height · reach toward the screen · hold',
-    at: t => { const f = seg(t, 0.35, 1.1) * (1 - seg(t, 2.55, 3.05)); return { hands: both(() => ({ d: lerp(0.12, 0.92, f) })), arrows: 'far', moving: seg(t, 0.2, 0.5) * (1 - seg(t, 1.05, 1.3)), ring: seg(t, 1.15, 2.15), check: t > 2.15 && t < 2.55 }; } },
-  c_up: { len: 3.1, scene: 'counter', caption: 'raise your hands, as if to a high shelf · hold',
-    at: t => { const f = seg(t, 0.35, 1.1) * (1 - seg(t, 2.55, 3.05)); return { hands: both(() => ({ h: lerp(HREST, 1.35, f) })), arrows: 'up', moving: seg(t, 0.2, 0.5) * (1 - seg(t, 1.05, 1.3)), ring: seg(t, 1.15, 2.15), check: t > 2.15 && t < 2.55 }; } },
-  c_range: { len: 4.4, scene: 'counter', caption: 'at counter height · slide left and right as far as is comfortable',
-    at: t => {
-      const K_ = [[0, 0.38], [1.0, 1.25], [1.5, 1.25], [2.6, 0.05], [3.1, 0.05], [4.0, 0.38], [4.4, 0.38]];
-      const at = x => { let i = 0; while (i < K_.length - 2 && x > K_[i + 1][0]) i++; return lerp(K_[i][1], K_[i + 1][1], seg(x, K_[i][0], K_[i + 1][0])); };
-      let lo = 0.38, hi = 0.38; for (let x = 0; x <= t; x += 0.05) { const q = at(x); lo = Math.min(lo, q); hi = Math.max(hi, q); }
-      const q = at(t); return { hands: both(sd => ({ x: sd === 'L' ? -q : q })), band: [lo, hi], bandAlpha: 1 - seg(t, 4.0, 4.4) };
+  c_wipe: { len: 5.2, scene: 'counter', caption: 'palms down · big, slow circles, as if wiping the counter',
+    at: t => {      // both hands circle out, toward the screen and back, leaving the counter wiped where they went
+      const at = x => { const w = seg(x, 0.2, 1.0) * (1 - seg(x, 4.4, 5.1)), th = 2 * Math.PI * (x - 0.2) / 2.2; return [0.38 + w * 0.44 * (0.7 + Math.sin(th)), 0.12 + w * 0.4 * (0.7 - Math.cos(th))]; };
+      const [x, d] = at(t), trail = []; for (let u = 0.2; u <= t; u += 0.04) trail.push(at(u)); return { hands: both(sd => ({ x: sd === 'L' ? -x : x, d, h: HREST * 0.7 })), trail, trailAlpha: 1 - seg(t, 4.8, 5.2) };
     } },
 });
 DEMOS.c_check = DEMOS.c_open;
@@ -131,10 +125,10 @@ function drawCounter(g, r, st) {
   for (const d of [0.35, 0.7]) { const a = P(-1.7, d), b = P(1.7, d); g.beginPath(); g.moveTo(a.X, a.Yp); g.lineTo(b.X, b.Yp); g.stroke(); }
   const e0 = P(-1.7, 1.1), e1 = P(1.7, 1.1); g.strokeStyle = 'rgba(255,240,220,.25)'; g.lineWidth = 2 * sc; g.beginPath(); g.moveTo(e0.X, e0.Yp); g.lineTo(e1.X, e1.Yp); g.stroke();   // back edge
   const n0 = P(-1.7, 0), n1 = P(1.7, 0); g.strokeStyle = 'rgba(255,240,220,.18)'; g.beginPath(); g.moveTo(n0.X, n0.Yp); g.lineTo(n1.X, n1.Yp); g.stroke();   // near edge
-  if (st.band) {      // what the sweep has covered so far
-    const [lo, hi] = st.band, c = [P(-hi - 0.1, -0.05), P(hi + 0.1, -0.05), P(hi + 0.1, 0.32), P(-hi - 0.1, 0.32)];
-    g.globalAlpha = st.bandAlpha; g.fillStyle = 'rgba(255,255,255,.1)'; g.strokeStyle = 'rgba(255,255,255,.85)'; g.setLineDash([9 * sc, 7 * sc]); g.lineWidth = 2.5 * sc;
-    g.beginPath(); c.forEach((p, i) => (i ? g.lineTo(p.X, p.Yp) : g.moveTo(p.X, p.Yp))); g.closePath(); g.fill(); g.stroke(); g.setLineDash([]);
+  if (st.trail?.length > 1) {      // where the hands have wiped
+    g.save(); g.globalAlpha = 0.22 * st.trailAlpha; g.strokeStyle = '#fff6e6'; g.lineCap = g.lineJoin = 'round';
+    for (const m of [-1, 1]) { g.beginPath(); st.trail.forEach(([x, d], i) => { const p = P(m * x, d); i ? g.lineTo(p.X, p.Yp) : g.moveTo(p.X, p.Yp); }); g.lineWidth = 58 * sc; g.stroke(); }
+    g.restore();
   }
   g.restore();
 }
@@ -149,12 +143,6 @@ export function drawDemo(g, id, t, r, { caption = true, label = '' } = {}) {
       const p = proj(h.x, h.d, h.h, r), a = 0.5 * (1 - Math.min(1, h.h / 1.6)) * (h.alpha ?? 1);
       g.save(); g.fillStyle = `rgba(0,0,0,${a})`; g.beginPath(); g.ellipse(p.X, p.Yp, 70 * sc * p.sp, 20 * sc * p.sp, 0, 0, 6.2832); g.fill(); g.restore();
       Object.assign(h, { u: (p.X - r.x) / r.w, v: (p.Y - r.y) / r.h - 0.02 * p.sp, k: 1.9 * p.sp, back: true, squash: 0.5 + 0.12 * Math.min(1, h.h / 1.3) });     /* raised hands tilt toward you a little */
-    }
-    if (st.arrows && st.moving > 0.01) {
-      g.save(); g.globalAlpha = st.moving; g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 4 * sc; g.lineCap = 'round'; g.lineJoin = 'round';
-      if (st.arrows === 'far') for (const d of [0.45, 0.62, 0.79]) { const a = proj(-0.09, d - 0.06, 0, r), m = proj(0, d + 0.04, 0, r), b = proj(0.09, d - 0.06, 0, r); g.beginPath(); g.moveTo(a.X, a.Yp); g.lineTo(m.X, m.Yp); g.lineTo(b.X, b.Yp); g.stroke(); }
-      else for (const h of st.hands) { const p = proj(h.x + (h.side === 'L' ? -0.32 : 0.32), h.d, 0.55, r); g.beginPath(); g.moveTo(p.X, p.Y + 40 * sc); g.lineTo(p.X, p.Y - 40 * sc); g.moveTo(p.X - 12 * sc, p.Y - 26 * sc); g.lineTo(p.X, p.Y - 40 * sc); g.lineTo(p.X + 12 * sc, p.Y - 26 * sc); g.stroke(); }
-      g.restore();
     }
   }
   if (st.box) {

@@ -245,10 +245,10 @@ export class Manipulator {
   }
 
   // what a point (e.g. a blade sample) would bottom out on
-  floorUnder(w, exclude) {
+  floorUnder(w, exclude, top = null) {
     const jar = this.jarUnder(w);
     if (jar) return jar.root.localToWorld(_v2.set(0, jar.state.surfaceY, 0)).y - 0.004;
-    const s = this.world.supportBelow(_v2.set(w.x, w.y + 0.12, w.z), exclude, 1.5);
+    const s = this.world.supportBelow(_v2.set(w.x, top !== null && w.y + 0.12 < top ? top + 0.25 : w.y + 0.12, w.z), exclude, 1.5);
     return s ? s.y : 0;
   }
   jarUnder(w) {
@@ -270,19 +270,20 @@ export class Manipulator {
   }
 
   // Height the desktop hand should go to when "pressing" with a held object.
-  pressGripY(hand) {
+  // top: the height of a surface that the object cannot be under here (the counter); if it has slipped below, look again from above
+  pressGripY(hand, top = null) {
     const ent = hand.holding; if (!ent || hand.hold?.mode !== 'free') return null;
     const root = ent.root, gripY = hand.grip.y;
     if (ent.kind === 'knife') {
       let need = -Infinity;
       for (const p of ent.geom.bladeSamples) {
         const w = root.localToWorld(_v3.copy(p));
-        need = Math.max(need, this.floorUnder(w, ent) + 0.0015 - (w.y - gripY));
+        need = Math.max(need, this.floorUnder(w, ent, top) + 0.0015 - (w.y - gripY));
       }
       return need;
     }
     root.getWorldPosition(_v);
-    const s = this.world.supportBelow(_v2.set(_v.x, _v.y + 0.12, _v.z), ent, 1.5);
+    const s = this.world.supportBelow(_v2.set(_v.x, top !== null && _v.y + 0.12 < top ? top + 0.25 : _v.y + 0.12, _v.z), ent, 1.5);
     return (s ? s.y : 0) + ent.restOffset + (gripY - _v.y) + 0.002;
   }
 
