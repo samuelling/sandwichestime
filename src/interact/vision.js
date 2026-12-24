@@ -9,7 +9,7 @@ const CAM_KEY = 'sandwichestime.camera', now = () => performance.now();
 const EXPOSURE = 0.012, UNSTAMPED = 0.045;      // s: from the middle of the exposure to the browser's own capture stamp; and, where there is no stamp, to the frame's arrival
 
 export class Vision {
-  constructor(video) { Object.assign(this, { video, track: null, faceResult: null, frameT: 0, ready: false, info: null, delegate: null, stats: null, deviceId: null, label: '', busy: false, errors: 0, lag: null, _face: null }); }
+  constructor(video) { Object.assign(this, { video, track: null, faceResult: null, frameT: 0, ready: false, info: null, delegate: null, stats: null, deviceId: null, label: '', busy: false, errors: 0, lag: null, beat: 1 / 30, _face: null }); }
   // test double: no camera; MediaPipe-style results injected with window.__fakeHands(result) / window.__fakeFace(result)
   static fake() { const v = new Vision({ videoWidth: 1280, videoHeight: 720, readyState: 0 }); v.isFake = true; v.info = { points: 'mediapipe' }; return v; }
   injectHands(r, t = now() / 1000) { const h = r?.handednesses || []; this.tr ||= new HandTracker({ w: 1280, h: 720 }); this.tr.plan(t); this.tr.update(t, null, (r?.landmarks || []).map((lm, k) => ({ label: h[k]?.[0]?.categoryName || 'Right', score: h[k]?.[0]?.score ?? 0.95, lm: lm.map(p => [p.x, p.y, p.z]), wl: r.worldLandmarks[k].map(p => [p.x, p.y, p.z]) }))); this.take({ ...snapshot(this.tr, t) }); }
@@ -56,10 +56,10 @@ export class Vision {
   }
   // once per screen refresh: picks up new frames where the browser does not announce them
   poll() { if (!this.ready || this.video.readyState < 2 || now() - (this.heard ?? -1e9) < 400) return; const c = this.video.currentTime; if (c !== this._c) { this._c = c; this.offer(this.shown = now() / 1000 - UNSTAMPED); } }
-  offer(t) { this.next = t; this.pump(); }
-  // A camera at 60 frames a second: every frame if the networks need no more than half of the time, or else every other one, to
-  // leave the graphics processor some room. (s)
-  gap() { return Math.max(0, Math.min(1 / 30, 2 * (this.stats?.total || 0) / 1000) - 0.005); }
+  offer(t) { const d = t - (this.told ?? t); this.told = t; if (d > 0 && d < 0.2) this.beat += 0.1 * (d - this.beat); this.next = t; this.pump(); }
+  // From a camera at 30 frames a second or less, every frame, however unevenly they arrive. At 60: every frame if the networks
+  // need no more than half of the time, or else every other one, to leave the graphics processor some room. (s)
+  gap() { return this.beat > 0.025 ? 0.002 : Math.max(0, Math.min(1 / 30, 2 * (this.stats?.total || 0) / 1000) - 0.005); }
   async pump() {      // the newest frame, whenever the pipeline is free
     if (this.busy || this.paused || this.next == null || this.video.readyState < 2) return; const t = this.next, v = this.video, w = v.videoWidth, h = v.videoHeight; this.next = null; if (!w || (this.last !== null && t - this.last <= this.gap())) return; this.last = t; this.busy = true;
     try {

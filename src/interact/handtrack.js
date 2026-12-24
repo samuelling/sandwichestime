@@ -19,6 +19,7 @@ export const TRACK_DEFAULTS = {
   crop: 1.5, minCrop: 0.17,            // crop size: times the hand's extent in the picture, and at least this many metres at the hand
   sigRT: 0.0060, sigMP: 0.0095,        // landmark noise at the hand (m)
   confMin: 0.30, lostAfter: 0.45,      // mean confidence below which a crop does not show the hand; s without a good look before a hand is given up
+  stall: 1.5, sure: 0.45,              // after a pause without frames of up to this long (s) a hand is looked for where it was, and taken if the crop shows one this clearly
   fit: { dirScale: 4 },
 };
 
@@ -55,16 +56,18 @@ export class HandTracker {
   plan(t) {
     const crops = [];
     for (const S of this.s) {
-      if (S.alive && t - S.t > this.o.lostAfter) this.drop(S, 'gap');      // no frames for a while (a stalled camera or computer): start again rather than guess where the hands went
+      // no frames for a while (a stalled camera or computer): look once more where the hand was, in a wider crop; after a long pause start afresh
+      const away = t - S.t; S.again = S.alive && away > this.o.lostAfter; if (S.again && (away > this.o.stall || S.conf < this.o.sure)) this.drop(S, 'gap', t);
       if (!S.alive) { S.crop = null; continue; }
+      if (S.doubt && t - S.back > 2) { S.doubt = false; S.side = 0; }      // nobody to confirm it: carry on
       const dt = Math.max(0, t - S.t); if (dt > 0) S.fit.predict(dt); S.t = t; S.fit.shape(false); S.fit.place(); const p = this.project(S);
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (let j = 0; j < 21; j++) { x0 = Math.min(x0, p[2 * j]); x1 = Math.max(x1, p[2 * j]); y0 = Math.min(y0, p[2 * j + 1]); y1 = Math.max(y1, p[2 * j + 1]); }
-      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, size = Math.max(this.o.crop * Math.max(x1 - x0, y1 - y0), this.o.minCrop * this.f / S.fit.T[2]);
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, size = Math.max(this.o.crop * Math.max(x1 - x0, y1 - y0), this.o.minCrop * this.f / S.fit.T[2]) * (S.again ? 1.4 : 1);
       S.inside = clamp((Math.min(x1, this.w) - Math.max(x0, 0)) / Math.max(1, x1 - x0), 0, 1) * clamp((Math.min(y1, this.h) - Math.max(y0, 0)) / Math.max(1, y1 - y0), 0, 1);
       S.crop = { slot: S.i, cx, cy, size }; crops.push(S.crop);
     }
     // hands close together: the other hand is painted out of each crop (except where this hand's own bones run)
-    if (crops.length === 2) { const [a, b] = crops, A = this.s[a.slot], B = this.s[b.slot]; if (Math.abs(a.cx - b.cx) < (a.size + b.size) / 2 * 0.9 && Math.abs(a.cy - b.cy) < (a.size + b.size) / 2 * 0.9) for (const [c, S, O] of [[a, A, B], [b, B, A]]) if (O.conf > 0.35) c.hide = { px: Float64Array.from(O.px), r: 0.0125 * this.f / O.fit.T[2], own: Float64Array.from(S.px), ro: 0.015 * this.f / S.fit.T[2] }; }
+    if (crops.length === 2 && !this.s.some(S => S.again)) { const [a, b] = crops, A = this.s[a.slot], B = this.s[b.slot]; if (Math.abs(a.cx - b.cx) < (a.size + b.size) / 2 * 0.9 && Math.abs(a.cy - b.cy) < (a.size + b.size) / 2 * 0.9) for (const [c, S, O] of [[a, A, B], [b, B, A]]) if (O.conf > 0.35) c.hide = { px: Float64Array.from(O.px), r: 0.0125 * this.f / O.fit.T[2], own: Float64Array.from(S.px), ro: 0.015 * this.f / S.fit.T[2] }; }
     return crops;
   }
 
@@ -92,6 +95,7 @@ export class HandTracker {
       if (net) { for (let j = 0; j < 21; j++) conf += net.c[j] / 21; S.netConf = conf; }
       const inFrame = (x, y) => (x > -2 && x < this.w + 2 && y > -2 && y < this.h + 2);
       S.xy = null;
+      if (S.again && !this.resume(S, net, conf, t)) { if (d) used.delete(D.indexOf(d)); continue; }
       if (net && conf >= this.o.confMin) obs.push({ x: S.xy = this.norm(S, net.x, net.y), off: RT_OFF, sig: Float64Array.from(net.c, (c, j) => (c < 0.08 || !inFrame(net.x[j], net.y[j]) ? 0 : this.o.sigRT / Z * Math.sqrt(0.6 / clamp(c, 0.1, 0.9)))) });
       else if (d && (!nets || sure)) {      // no landmark network, or it has nothing to say about this hand: the detector's own points
         if (nets && Math.hypot(d.u - S.qu, d.v - S.qv) > 0.45 * S.qs) { this.start(S, d, tDet, t); this.note(t, S.i, 'moved'); continue; }      // the fit has lost its hand (usually to the other one, crossing it) and the detector sees it elsewhere
@@ -101,7 +105,7 @@ export class HandTracker {
         S.cost = S.fit.update(obs, d ? this.guess(S, d) : null); S.conf += 0.4 * (conf - S.conf);
         if (!S.fit.alive || !(S.fit.T[2] > 0.1 && S.fit.T[2] < 3)) { this.drop(S, 'fit failed'); continue; }
         const ok = S.cost < 5; S.bad = ok ? 0 : S.bad + 1; if (ok) { S.seen = t; }
-        if (d) S.side = clamp(S.side + (d.side === S.i ? 1 : -1) * 0.12, -1, 1);
+        if (d && !(S.doubt && tDet < S.back)) { S.side = S.doubt && d.side === S.i ? 0.3 : clamp(S.side + (d.side === S.i ? 1 : -1) * 0.12, -1, 1); if (d.side === S.i) S.doubt = false; }
         // the fit has settled into something the picture contradicts: start again from the detector
         if (S.bad >= 6) { if (d) { this.start(S, d, tDet, t); this.note(t, S.i, 'restarted'); } else this.drop(S, 'lost'); }
       } else { S.conf += 0.25 * (0 - S.conf); S.bad++; }
@@ -142,9 +146,9 @@ export class HandTracker {
   guess(S, d) { const cx = (d.u - this.w / 2) / this.f * S.mir, cy = (d.v - this.h / 2) / this.f, R = rayRotation(cx, cy), W = new Float64Array(63); for (let j = 0; j < 21; j++) { const a = [S.mir * d.wl[j][0], d.wl[j][1], d.wl[j][2]]; for (let i = 0; i < 3; i++) W[3 * j + i] = R[3 * i] * a[0] + R[3 * i + 1] * a[1] + R[3 * i + 2] * a[2]; } return W; }
   // Is the detector needed on this frame? Yes until both hands are followed well, while they touch or cross in the picture,
   // and whenever the landmark network (nets: its answers for this frame) could not make out a hand
-  asks(nets) { const [A, B] = this.s; return !nets || !A.alive || !B.alive || A.conf <= 0.4 || B.conf <= 0.4 || !!(A.crop?.hide || B.crop?.hide) || A.stolen || B.stolen || nets.some(n => n.c.reduce((a, c) => a + c, 0) / 21 < this.o.confMin + 0.05); }
+  asks(nets) { const [A, B] = this.s; return !nets || !A.alive || !B.alive || A.conf <= 0.4 || B.conf <= 0.4 || !!(A.crop?.hide || B.crop?.hide) || A.stolen || B.stolen || A.doubt || B.doubt || nets.some(n => n.c.reduce((a, c) => a + c, 0) / 21 < this.o.confMin + 0.05); }
   // ... and is it pressing? The hands touch or cross just now, or one was lost within the last second. (One that is out of view for longer can wait its turn.)
-  pressing(t) { return this.s.some(S => !!S.crop?.hide || (S.alive && S.stolen) || (!S.alive && t - S.gone < 1)); }
+  pressing(t) { return this.s.some(S => !!S.crop?.hide || (S.alive && (S.stolen || S.doubt)) || (!S.alive && t - S.gone < 1)); }
   // the palm in the picture (middle, size) as fitted now; and a short record of it, to compare a late answer with
   locate(S) { S.pu = PALM.reduce((a, j) => a + S.px[2 * j], 0) / 5; S.pv = PALM.reduce((a, j) => a + S.px[2 * j + 1], 0) / 5; S.ps = 0.09 * this.f / S.fit.T[2]; }
   leave(S, t) { S.trail.push([t, S.pu, S.pv, S.ps]); if (S.trail.length > 24) S.trail.shift(); }
@@ -152,11 +156,18 @@ export class HandTracker {
   // a hand starts where the detector saw it (at time t), and is moved on to now
   start(S, d, t, now = t) {
     const ok = S.fit.init(this.norm(S, d.x, d.y), this.guess(S, d), new Float64Array(21).fill(this.o.sigMP / 0.5)); S.alive = ok; if (!ok) return;
-    Object.assign(S, { t: now, seen: now, born: now, conf: d.score, bad: 0, side: d.side === S.i ? 0.3 : -0.3, det: d, trail: [], du: 0, dv: 0 }); this.project(S); this.locate(S); this.leave(S, t); this.note(now, S.i, 'found');
+    Object.assign(S, { t: now, seen: now, born: now, conf: d.score, bad: 0, side: d.side === S.i ? 0.3 : -0.3, doubt: false, again: false, det: d, trail: [], du: 0, dv: 0 }); this.project(S); this.locate(S); this.leave(S, t); this.note(now, S.i, 'found');
     if (d.vel) { const k = S.fit.T[2] / this.f; S.fit.v = [S.mir * d.vel[0] * k, d.vel[1] * k, 0]; }
     if (now > t) { S.fit.predict(now - t); S.fit.shape(false); S.fit.place(); this.project(S); this.locate(S); }
   }
-  drop(S, why) { if (S.alive) { this.note(S.t, S.i, why); S.gone = S.t; } S.alive = false; S.fit.alive = false; S.crop = null; }
+  // The first look after a pause: is the hand still about where it was? Then its fit starts again from what the network sees
+  // there, turned as it was before. The hands may have changed places meanwhile, so the detector has to confirm which one it is.
+  resume(S, net, conf, t) {
+    const sig = net && conf >= this.o.sure && Float64Array.from(net.c, c => (c < 0.08 ? 0 : this.o.sigRT / S.fit.T[2] * Math.sqrt(0.6 / clamp(c, 0.1, 0.9))));
+    if (!sig || !S.fit.init(this.norm(S, net.x, net.y), Float64Array.from(S.fit.X.flat()), sig) || !(S.fit.cost < 8)) { this.drop(S, 'gap', t); return false; }
+    Object.assign(S, { seen: t, back: t, bad: 0, side: -0.75, doubt: true, trail: [], du: 0, dv: 0 }); this.note(t, S.i, 'again'); return true;
+  }
+  drop(S, why, t = S.t) { if (S.alive) { this.note(t, S.i, why); S.gone = t; } S.alive = S.doubt = false; S.fit.alive = false; S.crop = null; }
   swap(t, now = t) { const [a, b] = this.s, da = a.det, db = b.det; if (!da || !db) return; this.start(a, db, t, now); this.start(b, da, t, now); this.note(now, -1, 'swapped'); }
   note(t, i, what) { this.log.push([+t.toFixed(3), i, what]); if (this.log.length > 200) this.log.shift(); }
 }

@@ -147,12 +147,12 @@ const FINISH = `uniform sampler2D tColor;
     gl_FragColor.rgb += ( fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) - 0.5 ) / 255.0;      // no steps in the plain walls
   }`;
 const SMALL = 'uniform sampler2D tColor; uniform vec2 uTo; void main() { vec3 s = vec3( 0.0 ); for ( int y = 0; y < 5; y ++ ) for ( int x = 0; x < 5; x ++ ) s += min( texture2D( tColor, ( floor( gl_FragCoord.xy ) + ( vec2( x, y ) + 0.5 ) / 5.0 ) / uTo ).rgb, 1.0 ); gl_FragColor = vec4( s / 25.0, 1.0 ); }';
-const least = top => (top > 1.5 ? 1.1 : Math.min(top, 0.85)), part = (a, p) => [...a].sort((x, y) => x - y)[Math.floor(p * a.length)];      // least: fewest screen pixels per CSS pixel
+const FRAME = 1000 / 60, least = top => (top > 1.5 ? 1.1 : Math.min(top, 0.85)), part = (a, p) => [...a].sort((x, y) => x - y)[Math.floor(p * a.length)];      // FRAME: one refresh (ms); least: fewest screen pixels per CSS pixel
 
 export class View {
   // corners: ambient occlusion; top: most screen pixels per CSS pixel
   constructor(renderer, scene, camera, { corners = true, top = 1 } = {}) {
-    Object.assign(this, { r: renderer, scene, camera, corners, top, ratio: renderer.getPixelRatio(), ms: null, T: [], every: 1 }); const gl = renderer.getContext();
+    Object.assign(this, { r: renderer, scene, camera, corners, top, ratio: renderer.getPixelRatio(), ms: null, T: [], ticks: [], every: 1 }); const gl = renderer.getContext();
     this.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'); this.asked = []; this.idle = []; this.n = 0;
     const u = this.u = { tColor: { value: null }, tDepth: { value: null }, tAO: { value: null }, uFull: { value: new THREE.Vector2() }, uHalf: { value: new THREE.Vector2() }, uCam: { value: new THREE.Vector4() }, uCorners: { value: 0.85 }, uTo: { value: new THREE.Vector2() } };
     const mat = (fragmentShader, o = {}) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: VERT, fragmentShader, depthTest: false, depthWrite: false, toneMapped: false, ...o });
@@ -195,27 +195,49 @@ export class View {
     for (let k = 0; this.ext && this.asked.length && k < 200; k++) { await new Promise(ok => setTimeout(ok, 4)); T.push(...this.read()); }
     const s = T.slice(2).sort((a, b) => a - b); return s.length ? s[s.length >> 2] : null;
   }
-  // As many pixels as can be drawn in `budget` ms, at most `top` per CSS pixel. Behind the loading screen, where picture follows
-  // picture; later there are pauses, in which a graphics processor slows its clock, and the same picture takes up to twice as long.
-  async tune(budget) {
-    this.budget = budget; budget *= 0.65; const low = least(this.top), tries = []; let p = this.top; this.size(p); this.render(false); this.r.getContext().finish(); const t = performance.now(); this.render(false); const px = new Uint8Array(4); this.r.getContext().readPixels(0, 0, 1, 1, this.r.getContext().RGBA, this.r.getContext().UNSIGNED_BYTE, px); const once = performance.now() - t;
-    if (once > 600) { this.size(low); return { pixelRatio: +low.toFixed(2), software: true, once: Math.round(once) }; }      // no graphics processor at all
-    for (let k = 0; k < 5; k++) { const ms = await this.time(k ? 9 : 12); if (ms === null) break; this.ms = ms; tries.push([+p.toFixed(2), +ms.toFixed(1)]); if (ms <= 1.12 * budget || p <= low) break; p = Math.max(low, p * Math.min(0.95, Math.sqrt(budget / ms))); this.size(p); }
-    return { pixelRatio: +p.toFixed(2), gpu_ms: this.ms && +this.ms.toFixed(1), tries };
+  // A graphics processor that has had little to do runs at a fraction of its speed and takes some tenths of a second to get
+  // going. This keeps it busy for so long, without letting it fall behind.
+  async wake(ms = 400) {
+    const gl = this.r.getContext(), end = performance.now() + ms, sent = [], over = f => { const st = gl.clientWaitSync(f, 0, 0); return st !== gl.TIMEOUT_EXPIRED; };
+    while (performance.now() < end) { this.render(false); for (let k = 0; k < 4; k++) { if (this.ao) { this.pass(this.m.around, this.ao[0]); this.pass(this.m.smooth, this.ao[1]); } else this.pass(this.m.finish, null); } sent.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)); gl.flush(); while (sent.length > 1 && performance.now() < end + 1000) { await new Promise(ok => setTimeout(ok, 0)); if (over(sent[0])) gl.deleteSync(sent.shift()); } }
+    sent.forEach(f => gl.deleteSync(f));
   }
-  // While it runs, once a second. Two things can make a picture take long. The picture itself, seen in the quicker ones: then it
-  // gets fewer pixels, after four such seconds, and gets them back when there has been room to spare for a while. Or other work on
-  // the graphics processor, seen in the usual ones: then, with `share` set, only every second or third refresh gets a picture, so
-  // that the kitchen takes no more than that part of the time and the networks that follow the hands get the rest. Each change for
-  // the worse doubles how long it waits before it tries the better again.
+  // `top` pixels per CSS pixel if they can be drawn in `budget` ms, or else as many as can with some room to spare, unless fewer
+  // hardly save any time. Behind the loading screen, once the graphics processor is awake.
+  async tune(budget) {
+    this.budget = budget; const low = least(this.top), tries = []; let p = this.top; this.size(p); this.render(false); this.r.getContext().finish(); const t = performance.now(); this.render(false); const px = new Uint8Array(4); this.r.getContext().readPixels(0, 0, 1, 1, this.r.getContext().RGBA, this.r.getContext().UNSIGNED_BYTE, px); const once = performance.now() - t;
+    if (once > 600) { this.size(low); return { pixelRatio: +low.toFixed(2), software: true, once: Math.round(once) }; }      // no graphics processor at all
+    await this.wake();
+    for (let k = 0; k < 5; k++) { const ms = await this.time(k ? 9 : 12); if (ms === null) break; this.ms = ms; tries.push([+p.toFixed(2), +ms.toFixed(1)]); const b = tries.at(-2); if (b && ms > b[1] * (0.5 + 0.5 * (p / b[0]) ** 2)) { this.size(p = b[0]); this.ms = b[1]; break; } if (ms <= budget || p <= low) break; p = Math.max(low, p * Math.min(0.95, Math.sqrt(0.65 * budget / ms))); this.size(p); }
+    if (this.share && this.ms) this.every = this.takes(this.ms); this.pace_ = { wait: this.every > 1 ? 30 : 6 };
+    return { pixelRatio: +p.toFixed(2), refreshes: this.every, gpu_ms: this.ms && +this.ms.toFixed(1), tries };
+  }
+  // how many refreshes of 1/60 s a picture of so many ms may take up, if it is to have `share` of the time
+  takes(ms) { return Math.min(3, Math.max(1, Math.ceil(ms / this.share / FRAME - 0.1))); }
+  // While it runs, once a second. If a picture takes long, even in the quicker ones, and other things have to wait, it gets fewer
+  // pixels after four such seconds, and gets them back when there has been room to spare for a while.
   watch(now) {
-    if (this.ext) this.T.push(...this.read()); if (now - (this.t0 ??= now) < 1000) return null; this.t0 = now; const T = this.T.splice(0); if (T.length < 4 || !this.budget) return null;
-    const ms = this.ms = part(T, 0.5), x = part(T, 0.25) / this.budget, low = least(this.top), was = [this.ratio, this.every], W = this.wait ||= [5, 5], C = this.count ||= [0, 0, 0], back = (i, ok) => { C[i] = ok ? C[i] + 1 : 0; return C[i] > W[i]; }, worse = i => { W[i] = Math.min(80, 2 * W[i]); C[i] = 0; };
-    C[2] = x > 1.4 ? C[2] + 1 : 0; if (C[2] > 3 && this.ratio > low) { this.size(Math.max(low, this.ratio * 0.88)); C[2] = 0; worse(0); } else if (back(0, x < 0.6 && this.ratio < this.top)) { this.size(Math.min(this.top, this.ratio / 0.88)); C[0] = 0; }
-    if (this.share) { const need = ms / this.share / (1000 / 60); if (need > this.every + 0.1 && this.every < 3) { this.every = Math.min(3, Math.ceil(need - 0.1)); worse(1); } else if (back(1, need < this.every - 1.2)) { this.every--; C[1] = 0; } }
-    return was[0] !== this.ratio || was[1] !== this.every ? { pixelRatio: +this.ratio.toFixed(2), refreshes: this.every, gpu_ms: +ms.toFixed(1) } : null;
+    if (this.ext) this.T.push(...this.read()); if (now - (this.t0 ??= now) < 1000) return null; this.t0 = now; const T = this.T.splice(0), K = this.ticks.splice(0); if (T.length < 4 || !this.budget) return null;
+    const ms = this.ms = part(T, 0.5), quick = part(T, 0.25), x = quick / this.budget, tick = K.length > 8 ? part(K, 0.5) : 0, trouble = Math.max((this.hands?.() || 0) / 30, tick / 22), low = least(this.top), was = [this.ratio, this.every], C = this.count ||= [0, 0, 5];
+    C[0] = x > 1.4 && (trouble > 1 || !tick) ? C[0] + 1 : 0; C[1] = x < 0.6 && this.ratio < this.top ? C[1] + 1 : 0;
+    if (C[0] > 3 && this.ratio > low) { this.size(Math.max(low, this.ratio * 0.88)); C[0] = 0; C[2] = Math.min(80, 2 * C[2]); } else if (C[1] > C[2]) { this.size(Math.min(this.top, this.ratio / 0.88)); C[1] = 0; }
+    if (this.share) this.pace(quick, trouble);
+    return was[0] !== this.ratio || was[1] !== this.every ? { pixelRatio: +this.ratio.toFixed(2), refreshes: this.every, gpu_ms: +ms.toFixed(1), hands_ms: +(this.hands?.() || 0).toFixed(1) } : null;
+  }
+  // With webcam hands: a picture at every refresh, or at every second or third to leave room for the networks that follow the
+  // hands. How long a picture takes says little about that, because a graphics processor with little to do slows down until its
+  // work just fits. So it goes by results (`trouble`, above 1): the hands' answers take too long, or refreshes come late. Then there are
+  // fewer pictures, unless that turns out not to help. More pictures are tried again after a while, which doubles each time it fails.
+  pace(quick, trouble) {
+    const P = this.pace_ ||= { wait: 6 }, longer = () => { P.wait = Math.min(240, 2 * P.wait); }, set = (e, up = false) => { this.every = e; Object.assign(P, { n: 0, bad: 0, good: 0, least: Infinity, up }); };
+    if (P.n === undefined) Object.assign(P, { n: 0, bad: 0, good: 0, least: Infinity, up: false, before: 0, off: 0, ban: 30 }); P.n++; if (P.off > 0) P.off--; if (P.n < 2) return;      // the first second after a change does not count
+    P.least = Math.min(P.least, quick); P.bad = trouble > 1.1 ? P.bad + 1 : 0; P.good = trouble < 0.9 ? P.good + 1 : 0; if (P.up && P.n > 12) { P.up = false; P.wait = 6; }
+    if (P.before) { if (P.n < 4) return; const helped = trouble < Math.max(1, 0.85 * P.before); P.before = 0; if (!helped) { P.off = P.ban; P.ban = Math.min(240, 2 * P.ban); set(this.every - 1); return; } P.ban = 30; }
+    const need = this.takes(P.least); if (P.n > 3 && need > this.every) { longer(); set(need); }      // even the quickest pictures take too much of the time
+    else if (P.bad > 2 && this.every < 3 && !P.off && P.least > 0.1 * this.every * FRAME) { if (P.up) longer(); set(this.every + 1); P.before = trouble; }
+    else if (this.every > 1 && P.good > P.wait) set(this.every - 1, true);
   }
   // Is it time for a picture?
-  due(now) { if (now - (this.at ?? -1e9) < this.every * 1000 / 60 - 5) return false; this.at = now; return true; }
+  due(now) { const d = now - (this.seen ?? now); this.seen = now; if (d > 0 && d < 250) this.ticks.push(d); if (now - (this.at ?? -1e9) < this.every * FRAME - 5) return false; this.at = now; return true; }
   release() { this.glass.release(); this.rt.dispose(); this.ao?.forEach(t => t.dispose()); }
 }

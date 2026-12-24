@@ -211,13 +211,20 @@ Like for like on a MacBook Pro (M6, window of 1512 × 851), one picture went fro
 16.6 to 4.5 ms of graphics time, from 17.5 to 5.0 ms of script, and from 3,067 to
 264 draw calls.
 
-The picture gets as many pixels as this computer can draw in a fixed share of the
-time. That is tried out behind the loading screen and logged as `meta.picture`. If
-drawing later takes much longer, for several seconds, the picture gets a little
-smaller. If other work crowds the graphics processor while the webcam follows the
-hands, only every second or third screen refresh gets a picture, so that the kitchen
-takes at most 45% of the time. Both are undone when there is room again, and logged
-as `picture` events. `view=0` in the URL draws the plain three.js way.
+The picture gets as many pixels as this computer can draw in 7 ms with the webcam on,
+or 12 ms without. That is tried out behind the loading screen, after the graphics
+processor has been given some work to wake it up, and logged as `meta.picture`.
+
+With the webcam on, a picture is drawn at every screen refresh for as long as the
+hands do not have to wait for it. If their answers take more than 33 ms, or refreshes
+come late, for three seconds, only every second or third refresh gets a picture; if
+that does not help, it is undone; and after a while more pictures are tried again. If
+the pictures are heavy as well, they get a little smaller. Changes are logged as
+`picture` events. The time a picture takes is no guide to this, because a graphics
+processor with little to do slows down until its work just fits: the same picture was
+timed at 4 to 6 ms when drawn 60 times a second, and at up to 28 ms when drawn 20
+times a second. v0.9.2 went by that time, and on the same computer often drew 20 to 30
+pictures a second for no reason. `view=0` in the URL draws the plain three.js way.
 
 ## Hands
 
@@ -278,6 +285,13 @@ frame never holds up the kitchen):
    finger network has nothing to say about a hand, MediaPipe's points stand in. If
    the fit has meanwhile lost its hand (to the other one, when they cross), the hand
    starts again where MediaPipe sees it.
+
+If no picture comes for half a second or more (a busy computer), each hand is first
+looked for where it was, in a wider crop, and MediaPipe then has to confirm which hand
+it is. Until v0.9.3 both hands were dropped and had to be found anew. In 39 simulated
+cases (rendered participants, pauses of 0.5 to 1.4 s) 46% of the hands were followed
+again from the first picture on (before: 18%), and nine in ten within 0.23 s (before:
+0.33 s).
 
 The two networks put their landmarks in slightly different places (up to 1 cm). The
 difference, one fixed offset per joint, was measured on recordings that both had
@@ -408,27 +422,30 @@ floor.
 
 ### How well it works
 
-Three kinds of test, each comparing v0.7, v0.8 and v0.8 without WebGPU ("basic").
+Three kinds of test, each comparing v0.7, v0.9 and v0.9 without WebGPU ("basic"), and
+a fourth of the whole page at full speed.
 
 **Where the hand is**: median error in 3D, cm (90th percentile).
 
-| | v0.7 | basic | v0.8 |
+| | v0.7 | basic | v0.9 |
 |---|---|---|---|
 | Real hands reaching for objects, camera above the screen | 7.7 (15.7) | 5.3 (13.4) | 4.0 (10.8) |
 | the same, camera at eye level | 7.0 (15.9) | 5.2 (12.1) | 4.5 (11.5) |
 | the same, camera overhead | 7.0 (13.3) | 4.2 (10.6) | 3.5 (8.2) |
-| Rendered participants after their own calibration, camera on the screen | 13.5 (39.1) | 4.0 (12.2) | 3.4 (7.8) |
+| Rendered participants after their own calibration, camera on the screen | 13.5 (39.1) | 4.0 (12.2) | 3.5 (8.3) |
 | the same, camera overhead | not made for it | 4.5 (8.9) | 3.3 (7.8) |
+| the same, camera to one side | not made for it | 4.2 (10.6) | 4.2 (13.1) |
 
 * The real hands are DexYCB recordings (four people, 52 clips per view; hands picking
   up household objects, true 3D from eight cameras). Each tracker gets an ideal
   calibration here, so this is about tracking alone. Settings were tuned on
   two of the four people; for the other two, whose recordings only contributed to the
   landmark offsets, the first row reads 7.4, 4.2 and 3.7.
-* The rendered participants (`tools/virtual/`, eight different bodies, rooms and
-  cameras) do each version's own calibration poses and then work. The errors are in
-  the participant's own centimetres; the kitchen multiplies them by the gains, up to
-  2.8. v0.7 is shown here with its swapped hands put right.
+* The rendered participants (`tools/virtual/`, ten clips: six with the camera on the
+  screen, two overhead, two to one side) do each version's own calibration poses and
+  then work. MediaPipe's answers come late and in turns, as they do in the page. The
+  errors are in the participant's own centimetres; the kitchen multiplies them by the
+  gains, up to 2.8. v0.7 is shown here with its swapped hands put right.
 * The hand's movement arrives 0 to 30 ms late instead of 80 to 150 ms, if a camera
   frame is 60 ms old when it is processed.
 * Most of what is left is distance from the camera (3 to 4 cm against 1 to 2 cm across
@@ -437,13 +454,13 @@ Three kinds of test, each comparing v0.7, v0.8 and v0.8 without WebGPU ("basic")
 
 **Taking hold and letting go**, in 16 rendered clips of a camera on the screen (96
 pinches and grabs, thresholds set from the same person's hands): v0.7 let go in the
-middle of 47% of them and closed by itself 35 times a minute; v0.8 let go in none and
-closed by itself 0.7 times a minute (basic: 6% and 1.5). A closing hand is recognised
-after 133 ms.
+middle of 47% of them and closed by itself 35 times a minute; v0.9 let go in 1% (one of
+the 96) and never closed by itself in 1.4 minutes of open hands (basic: 6% and 1.5 a
+minute). A closing hand is recognised after 167 ms.
 
 **Single photographs** of real hands (InterHand2.6M, three people, 790 photographs
 from angles a webcam would have): told apart from an open hand, a pinch scores 0.85
-in v0.7, 0.96 in basic and 0.97 in v0.8 (area under the ROC curve; 1 is perfect, 0.5
+in v0.7, 0.96 in basic and 0.97 in v0.9 (area under the ROC curve; 1 is perfect, 0.5
 is chance), a fist 0.99 in all three. At the standard zero, before any calibration,
 17% of the open hands read as closed: that dataset's open hands include many
 contorted ones, but it is why the calibration asks for this person's own hands. The

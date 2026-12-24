@@ -68,7 +68,7 @@ Any setup field can be prefilled in the URL, for example `?participant=p07&condi
 
 The default download is about 19 MB: meshopt-compressed geometry (6 MB), the standard texture set in `assets/lite/` (512 px props, 1k for the room and its furniture; 9 MB) and the libraries. With `room=plain` it is 14 MB. "High" texture detail in the setup form uses the 1k originals instead (about 60 MB more). A loading screen shows progress, and start-up or graphics failures are reported on screen rather than as a blank canvas.
 
-The picture gets as many pixels as your computer can draw in time. With webcam hands the kitchen takes less than half of the graphics processor, because the hand tracking runs on it too; if other programs crowd it, the kitchen is drawn at 30 pictures a second instead of 60 and the hands keep up. `tools/tests/tracker_speed.html` measures the hand tracking on its own, without the camera.
+The picture gets as many pixels as your computer can draw in time. With webcam hands the tracking runs on the same graphics processor; if the hands ever have to wait for the kitchen, it is drawn at 30 or 20 pictures a second instead of 60 until there is room again. `tools/tests/tracker_speed.html` measures the hand tracking on its own, without the camera.
 
 Webcam hands add about 39 MB on the first visit (the finger network and its runtime), only where the browser has WebGPU; without it the page uses MediaPipe alone, which is a little less exact, and says "basic" under the preview.
 

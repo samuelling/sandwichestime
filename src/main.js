@@ -109,7 +109,7 @@ async function start(cfg) {
   const body = new Body(); body.applyToCamera(camera);
 
   let meta = { participant: cfg.participant, session: cfg.session, condition: cfg.condition, layout: cfg.layout, seed: cfg.seed, distractors: cfg.distractors,
-    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.9.2' };
+    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.9.3' };
   const logger = new Logger(meta); meta = logger.meta;      // the logger keeps its own copy: later additions (camera, aids, head, room) must go to that one
   logger.layout = { placements: L.placements, counterY: 0.91, room: room.placements };
   logger.task = taskDef;
@@ -172,7 +172,7 @@ async function start(cfg) {
   if (viewed) {
     if (vision) vision.paused = true; loadEl.querySelector('.t').textContent = 'Setting up the picture…'; loading.progress(1, 1, 'Trying out the graphics…');
     try {
-      view = new View(renderer, scene, camera, { corners: cfg.quality, top: dots }); if (cfg.input === 'webcam') view.share = 0.45; shadows.update(false);
+      view = new View(renderer, scene, camera, { corners: cfg.quality, top: dots }); if (cfg.input === 'webcam') Object.assign(view, { share: 0.6, hands: () => vision.stats?.total }); shadows.update(false);
       meta.picture = params.get('pr') ? { pixelRatio: dots } : await view.tune(cfg.input === 'webcam' ? 7 : 12); if (params.get('pr')) view.render(false);
       if (!view.works()) plainly('the picture stayed black');
     } catch (err) { plainly(err.message); }
