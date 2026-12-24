@@ -44,8 +44,8 @@ export function hideOther(px, stride, crop) {
 export class HandTracker {
   constructor({ w, h, f = 0, mirrored = false, ...opts } = {}) {
     this.o = { ...TRACK_DEFAULTS, ...opts }; this.mirrored = mirrored; this.size(w, h, f);
-    this.s = [0, 1].map(i => ({ i, mir: (i ? -1 : 1) * (mirrored ? -1 : 1), fit: new HandFit(this.o.fit), alive: false, t: 0, seen: -9, born: -9, conf: 0, bad: 0, side: 0, crop: null, px: new Float64Array(42), cost: 0 }));
-    this.log = []; this.votes = this.order = 0;
+    this.s = [0, 1].map(i => ({ i, mir: (i ? -1 : 1) * (mirrored ? -1 : 1), fit: new HandFit(this.o.fit), alive: false, t: 0, seen: -9, born: -9, conf: 0, bad: 0, side: 0, crop: null, px: new Float64Array(42), cost: 0, trail: [], du: 0, dv: 0 }));
+    this.log = []; this.votes = this.order = 0; this.saw = [null, null];
   }
   size(w, h, f = 0) { this.w = w; this.h = h; this.f = f || w / 2 / Math.tan(this.o.hfov * Math.PI / 360); }
   project(S) { const X = S.fit.X, m = S.mir; for (let j = 0; j < 21; j++) { const z = Math.max(0.05, X[j][2]); S.px[2 * j] = m * X[j][0] / z * this.f + this.w / 2; S.px[2 * j + 1] = X[j][1] / z * this.f + this.h / 2; } return S.px; }
@@ -68,21 +68,25 @@ export class HandTracker {
     return crops;
   }
 
-  // nets: [{ slot, x, y, c }] from decode(), for the crops of plan(); dets: MediaPipe's hands in this frame (or null if it did not run):
+  // nets: [{ slot, x, y, c }] from decode(), for the crops of plan(); dets: MediaPipe's hands (or null if it has nothing new):
   // [{ label: 'Left' | 'Right' (the true hand in an unmirrored picture), score, lm: [[x, y, z] normalized], wl: [[x, y, z]] }]
-  update(t, nets, dets) {
+  // tDet: when the picture MediaPipe looked at was taken. It may be a frame or two back: its hands are then compared with
+  // where ours were at that time, and moved on by as much as ours have moved since.
+  update(t, nets, dets, tDet = t) {
     const D = (dets || []).map(d => this.read(d)), used = new Set();
+    // how fast is each detected hand moving, from where the detector last saw the hand of that name (px/s)? A hand that starts again starts with that
+    if (D.length === 2 && D[0].side === D[1].side) this.saw = [null, null]; else for (const d of D) { const p = this.saw[d.side], dt = p ? tDet - p.t : 0; if (dt > 0.01 && dt < 0.2 && Math.hypot(d.u - p.u, d.v - p.v) / dt < 5 * this.f) d.vel = [(d.u - p.u) / dt, (d.v - p.v) / dt]; this.saw[d.side] = { t: tDet, u: d.u, v: d.v }; }
     // which detection belongs to which hand we already follow
     for (const S of this.s) S.det = null;
-    const live = this.s.filter(S => S.alive), cost = (S, d) => Math.hypot(d.u - S.pu, d.v - S.pv) / Math.max(20, S.ps) + (d.side === S.i ? 0 : 0.25);
-    for (const S of live) { const p = S.px; S.pu = PALM.reduce((a, j) => a + p[2 * j], 0) / 5; S.pv = PALM.reduce((a, j) => a + p[2 * j + 1], 0) / 5; S.ps = 0.09 * this.f / S.fit.T[2]; }
+    const live = this.s.filter(S => S.alive), cost = (S, d) => Math.hypot(d.u - S.qu, d.v - S.qv) / Math.max(20, S.qs) + (d.side === S.i ? 0 : 0.25);
+    for (const S of live) { this.locate(S); const w = D.length ? this.was(S, tDet, t) : null; [S.qu, S.qv, S.qs] = w ? w.slice(1) : [S.pu, S.pv, S.ps]; S.du = S.pu - S.qu; S.dv = S.pv - S.qv; }
     if (live.length === 2 && D.length >= 2) { let best = null, bc = 1e9; D.forEach((a, i) => D.forEach((b, j) => { if (i === j) return; const c = Math.min(1.6, cost(live[0], a)) + Math.min(1.6, cost(live[1], b)); if (c < bc) { bc = c; best = [i, j]; } })); best.forEach((k, n) => { if (cost(live[n], D[k]) < 1.6) { live[n].det = D[k]; used.add(k); } }); }
     else for (const d of D) { const S = live.filter(q => !q.det).sort((a, b) => cost(a, d) - cost(b, d))[0]; if (S && cost(S, d) < 1.6) { S.det = d; used.add(D.indexOf(d)); } }
 
     for (const S of live) {
       let net = nets?.find(n => n.slot === S.i); const d = S.det, sure = !!d && d.side === S.i && d.score > 0.6, Z = S.fit.T[2], obs = []; let conf = 0;
       if (net && live.length === 2) {      // hands close together: did the network answer about the other hand? The fit may have been drawn along with it, so where the detector sees this hand counts too
-        const O = live[0] === S ? live[1] : live[0], u = PALM.reduce((a, j) => a + net.x[j], 0) / 5, v = PALM.reduce((a, j) => a + net.y[j], 0) / 5, own = Math.max(Math.hypot(u - S.pu, v - S.pv), sure ? Math.hypot(u - d.u, v - d.v) : 0) / S.ps, oth = Math.hypot(u - O.pu, v - O.pv) / O.ps;
+        const O = live[0] === S ? live[1] : live[0], u = PALM.reduce((a, j) => a + net.x[j], 0) / 5, v = PALM.reduce((a, j) => a + net.y[j], 0) / 5, own = Math.max(Math.hypot(u - S.pu, v - S.pv), sure ? Math.hypot(u - d.u - S.du, v - d.v - S.dv) : 0) / S.ps, oth = Math.hypot(u - O.pu, v - O.pv) / O.ps;
         S.stolen = oth < 0.6 && own > Math.max(0.2, oth * 1.15); if (S.stolen) net = null;
       } else S.stolen = false;
       if (net) { for (let j = 0; j < 21; j++) conf += net.c[j] / 21; S.netConf = conf; }
@@ -90,8 +94,8 @@ export class HandTracker {
       S.xy = null;
       if (net && conf >= this.o.confMin) obs.push({ x: S.xy = this.norm(S, net.x, net.y), off: RT_OFF, sig: Float64Array.from(net.c, (c, j) => (c < 0.08 || !inFrame(net.x[j], net.y[j]) ? 0 : this.o.sigRT / Z * Math.sqrt(0.6 / clamp(c, 0.1, 0.9)))) });
       else if (d && (!nets || sure)) {      // no landmark network, or it has nothing to say about this hand: the detector's own points
-        if (nets && Math.hypot(d.u - S.pu, d.v - S.pv) > 0.45 * S.ps) { this.start(S, d, t); this.note(t, S.i, 'moved'); continue; }      // the fit has lost its hand (usually to the other one, crossing it) and the detector sees it elsewhere
-        conf = d.score; obs.push({ x: S.xy = this.norm(S, d.x, d.y), sig: new Float64Array(21).fill(this.o.sigMP / Z) });
+        if (nets && Math.hypot(d.u - S.qu, d.v - S.qv) > 0.45 * S.qs) { this.start(S, d, tDet, t); this.note(t, S.i, 'moved'); continue; }      // the fit has lost its hand (usually to the other one, crossing it) and the detector sees it elsewhere
+        conf = d.score; obs.push({ x: S.xy = this.norm(S, d.x.map(x => x + S.du), d.y.map(y => y + S.dv)), sig: new Float64Array(21).fill(this.o.sigMP / Z) });
       }
       if (obs.length) {
         S.cost = S.fit.update(obs, d ? this.guess(S, d) : null); S.conf += 0.4 * (conf - S.conf);
@@ -99,7 +103,7 @@ export class HandTracker {
         const ok = S.cost < 5; S.bad = ok ? 0 : S.bad + 1; if (ok) { S.seen = t; }
         if (d) S.side = clamp(S.side + (d.side === S.i ? 1 : -1) * 0.12, -1, 1);
         // the fit has settled into something the picture contradicts: start again from the detector
-        if (S.bad >= 6) { if (d) { this.start(S, d, t); this.note(t, S.i, 'restarted'); } else this.drop(S, 'lost'); }
+        if (S.bad >= 6) { if (d) { this.start(S, d, tDet, t); this.note(t, S.i, 'restarted'); } else this.drop(S, 'lost'); }
       } else { S.conf += 0.25 * (0 - S.conf); S.bad++; }
       if (S.alive && t - S.seen > this.o.lostAfter) this.drop(S, 'lost');
       if (S.alive) { this.project(S); }
@@ -107,13 +111,14 @@ export class HandTracker {
     // on which side of the picture does this camera see the right hand? 1: right, -1: left, 0: not known yet. Learned over a second or so, so that crossed arms do not turn it round
     { const [L, R] = this.s; if (L.alive && R.alive && L.side > 0.6 && R.side > 0.6 && Math.abs(R.pu - L.pu) > R.ps) { this.votes = clamp((this.votes || 0) + Math.sign(R.pu - L.pu), -90, 90); this.order = Math.abs(this.votes) > 10 ? Math.sign(this.votes) : this.order; } }
     // two trackers on one hand (the other hand is hidden behind it): keep the one the detector names, now or else over the last while
-    const [A, B] = this.s; if (A.alive && B.alive) { const q = S => PALM.reduce((a, j) => [a[0] + S.px[2 * j] / 5, a[1] + S.px[2 * j + 1] / 5], [0, 0]), a = q(A), b = q(B), near = Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.035 * this.f / Math.min(A.fit.T[2], B.fit.T[2]); this.same = near ? (this.same || 0) + 1 : 0; if (this.same > 4) { const d = D.find(d => d.score > 0.6 && Math.hypot(d.u - a[0], d.v - a[1]) < 0.06 * this.f / A.fit.T[2]), w = d ? 0.5 - d.side : (A.side - B.side) || (B.born - A.born); this.drop(w < 0 ? A : B, 'duplicate'); this.same = 0; } }
+    const [A, B] = this.s; if (A.alive && B.alive) { const q = S => PALM.reduce((a, j) => [a[0] + S.px[2 * j] / 5, a[1] + S.px[2 * j + 1] / 5], [0, 0]), a = q(A), b = q(B), near = Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.035 * this.f / Math.min(A.fit.T[2], B.fit.T[2]); this.same = near ? (this.same || 0) + 1 : 0; if (this.same > 4) { const d = D.find(d => d.score > 0.6 && Math.hypot(d.u + (A.du || 0) - a[0], d.v + (A.dv || 0) - a[1]) < 0.06 * this.f / A.fit.T[2]), w = d ? 0.5 - d.side : (A.side - B.side) || (B.born - A.born); this.drop(w < 0 ? A : B, 'duplicate'); this.same = 0; } }
     // new hands
     for (let k = 0; k < D.length; k++) { if (used.has(k)) continue; const d = D[k], free = this.s.filter(S => !S.alive); if (!free.length) break;
-      if (this.s.some(S => S.alive && Math.hypot(d.u - PALM.reduce((a, j) => a + S.px[2 * j], 0) / 5, d.v - PALM.reduce((a, j) => a + S.px[2 * j + 1], 0) / 5) < 0.06 * this.f / S.fit.T[2])) continue;      // that hand is already followed
-      const S = free.length === 1 ? free[0] : free[this.whichHand(d, D.filter((_, j) => j !== k && !used.has(j)))]; this.start(S, d, t); used.add(k); }
+      if (this.s.some(S => { if (!S.alive) return false; const w = this.was(S, tDet, t) || (this.locate(S), [0, S.pu, S.pv, S.ps]); return Math.hypot(d.u - w[1], d.v - w[2]) < 0.67 * w[3]; })) continue;      // that hand is already followed
+      const S = free.length === 1 ? free[0] : free[this.whichHand(d, D.filter((_, j) => j !== k && !used.has(j)))]; this.start(S, d, tDet, t); used.add(k); }
     // identity: a hand that the detector keeps calling the other one, while the other slot is free or says the same, changes sides
-    if (dets) for (const S of this.s) if (S.alive && S.side <= -0.95) { const O = this.s[1 - S.i]; if (!O.alive) { const d = S.det; if (d) { this.drop(S, 'other hand'); this.start(O, d, t); } } else if (O.side <= -0.5) this.swap(t); else S.side = -0.5; }
+    if (dets) for (const S of this.s) if (S.alive && S.side <= -0.95) { const O = this.s[1 - S.i]; if (!O.alive) { const d = S.det; if (d) { this.drop(S, 'other hand'); this.start(O, d, tDet, t); } } else if (O.side <= -0.5) this.swap(tDet, t); else S.side = -0.5; }
+    for (const S of this.s) if (S.alive) { this.locate(S); this.leave(S, t); }
     return this.s;
   }
 
@@ -138,11 +143,18 @@ export class HandTracker {
   // Is the detector needed on this frame? Yes until both hands are followed well, while they touch or cross in the picture,
   // and whenever the landmark network (nets: its answers for this frame) could not make out a hand
   asks(nets) { const [A, B] = this.s; return !nets || !A.alive || !B.alive || A.conf <= 0.4 || B.conf <= 0.4 || !!(A.crop?.hide || B.crop?.hide) || A.stolen || B.stolen || nets.some(n => n.c.reduce((a, c) => a + c, 0) / 21 < this.o.confMin + 0.05); }
-  start(S, d, t) {
+  // the palm in the picture (middle, size) as fitted now; and a short record of it, to compare a late answer with
+  locate(S) { S.pu = PALM.reduce((a, j) => a + S.px[2 * j], 0) / 5; S.pv = PALM.reduce((a, j) => a + S.px[2 * j + 1], 0) / 5; S.ps = 0.09 * this.f / S.fit.T[2]; }
+  leave(S, t) { S.trail.push([t, S.pu, S.pv, S.ps]); if (S.trail.length > 24) S.trail.shift(); }
+  was(S, at, t) { if (t - at < 0.004) return null; let b = null; for (const h of S.trail) if (!b || Math.abs(h[0] - at) < Math.abs(b[0] - at)) b = h; return b && Math.abs(b[0] - at) < 0.03 ? b : null; }
+  // a hand starts where the detector saw it (at time t), and is moved on to now
+  start(S, d, t, now = t) {
     const ok = S.fit.init(this.norm(S, d.x, d.y), this.guess(S, d), new Float64Array(21).fill(this.o.sigMP / 0.5)); S.alive = ok; if (!ok) return;
-    Object.assign(S, { t, seen: t, born: t, conf: d.score, bad: 0, side: d.side === S.i ? 0.3 : -0.3, det: d }); this.project(S); this.note(t, S.i, 'found');
+    Object.assign(S, { t: now, seen: now, born: now, conf: d.score, bad: 0, side: d.side === S.i ? 0.3 : -0.3, det: d, trail: [], du: 0, dv: 0 }); this.project(S); this.locate(S); this.leave(S, t); this.note(now, S.i, 'found');
+    if (d.vel) { const k = S.fit.T[2] / this.f; S.fit.v = [S.mir * d.vel[0] * k, d.vel[1] * k, 0]; }
+    if (now > t) { S.fit.predict(now - t); S.fit.shape(false); S.fit.place(); this.project(S); this.locate(S); }
   }
   drop(S, why) { if (S.alive) this.note(S.t, S.i, why); S.alive = false; S.fit.alive = false; S.crop = null; }
-  swap(t) { const [a, b] = this.s, da = a.det, db = b.det; if (!da || !db) return; this.start(a, db, t); this.start(b, da, t); this.note(t, -1, 'swapped'); }
+  swap(t, now = t) { const [a, b] = this.s, da = a.det, db = b.det; if (!da || !db) return; this.start(a, db, t, now); this.start(b, da, t, now); this.note(now, -1, 'swapped'); }
   note(t, i, what) { this.log.push([+t.toFixed(3), i, what]); if (this.log.length > 200) this.log.shift(); }
 }

@@ -33,17 +33,18 @@ export class Vision {
   async start({ hands = false, face = false, faceEvery = 2, marks = false, camera = null, points = 'auto', worker = true, mirrored = false, onNote = () => {} } = {}) {
     this.marks = marks; const list = camera ? await Vision.cameras() : [], byName = camera && list.find(d => d.id === camera || d.label.toLowerCase().includes(camera.toLowerCase()));
     const s = await this.open(byName?.id ?? Vision.saved()?.id ?? null), opts = { hands, face, faceEvery, points, mirrored };
-    this.info = null; if (worker && typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && typeof createImageBitmap === 'function') { try { this.info = { ...(await this.startWorker(opts, onNote)), where: 'worker' }; } catch (e) { console.warn('vision worker not used:', e); this.worker?.terminate(); this.worker = null; } }
+    this.info = null; if (worker && typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && typeof createImageBitmap === 'function') { try { this.info = { ...(await this.startWorker(opts, onNote)), where: 'worker' }; } catch (e) { console.warn('vision worker not used:', e); this.worker?.terminate(); this.helper?.terminate(); this.worker = this.helper = null; } }
     if (!this.info) { this.P = new Pipeline(); this.info = { ...(await this.P.init({ ...opts, onNote })), where: 'page' }; }
     this.delegate = this.info.delegate; this.ready = true; this.listen();
     return { width: s.width, height: s.height, frameRate: s.frameRate, label: this.label, delegate: this.delegate, points: this.info.points, points_ms: this.info.ms, points_why: this.info.why || null, where: this.info.where };
   }
   startWorker(opts, onNote) {
     return new Promise((ok, no) => {
-      const W = this.worker = new Worker(new URL('./visionworker.js', import.meta.url)); W.onerror = e => no(new Error(e.message || 'worker failed'));
-      W.onmessage = ({ data: m }) => { if (m.type === 'note') onNote(m.text); else if (m.type === 'ready') ok(m.info); else if (m.type === 'failed') no(new Error(m.error));
+      const make = () => new Worker(new URL('./visionworker.js', import.meta.url)), W = this.worker = make(); W.onerror = e => no(new Error(e.message || 'worker failed'));
+      const help = m => { const H = this.helper = make(); H.onerror = e => W.postMessage({ type: 'nohelper', error: e.message || 'helper failed' }); H.postMessage({ type: 'serve', port: m.port, opts: m.opts }, [m.port]); };      // MediaPipe in a worker of its own, next to the tracker's
+      W.onmessage = ({ data: m }) => { if (m.type === 'note') onNote(m.text); else if (m.type === 'helper') help(m); else if (m.type === 'ready') ok(m.info); else if (m.type === 'failed') no(new Error(m.error));
         else { this.busy = false; if (m.type === 'result') { this.errors = 0; this.take(m.r); } else if (++this.errors < 4) console.warn('vision worker:', m.error); this.pump(); } };
-      W.postMessage({ type: 'init', opts });
+      W.postMessage({ type: 'init', opts, helper: true });
     });
   }
 

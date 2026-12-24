@@ -2,17 +2,25 @@
 <meta charset="utf-8"><title>Hand tracker speed</title>
 <style>body{font:16px ui-sans-serif,system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;color:#33291d;background:#f6efe3}img{width:100%;border-radius:10px}pre{white-space:pre-wrap;background:#fff;padding:14px;border-radius:10px}</style>
 <h1>Hand tracker speed</h1>
-<p>Runs the page's own tracker on one still picture of a computer-drawn person, to see how fast this computer and browser are. It does not use the camera.</p>
+<p>Runs the page's own hand tracker on a picture of a computer-drawn person that is moved about, at the pace of a webcam, to see how fast this computer and browser are. It does not use the camera.</p>
 <img src="hands_sample.jpg" alt="A computer-drawn person holding both hands over a counter"><pre id="o">Loading…</pre>
 <script type="module">
-const o = document.getElementById('o'), q = new URLSearchParams(location.search), W = new Worker('../../src/interact/visionworker.js'); let wait;
-W.onmessage = ({ data: m }) => { if (m.type === 'note') o.textContent = m.text; else wait(m); }; W.onerror = e => { o.textContent = 'Worker failed: ' + e.message; window.__result = { error: e.message }; };
-const ask = (m, t = []) => new Promise(r => { wait = r; W.postMessage(m, t); }), med = a => [...a].sort((x, y) => x - y)[a.length >> 1];
-const t0 = performance.now(), r = await ask({ type: 'init', opts: { hands: true, face: q.get('face') === '1', points: q.get('points') || 'auto' } }), ready = performance.now() - t0;
+const o = document.getElementById('o'), q = new URLSearchParams(location.search), url = '../../src/interact/visionworker.js', W = new Worker(url); let wait, H, notes = [];
+W.onmessage = ({ data: m }) => { if (m.type === 'note') { notes.push(m.text); o.textContent = m.text; } else if (m.type === 'helper') { H = new Worker(url); H.onerror = e => W.postMessage({ type: 'nohelper', error: e.message || 'helper failed' }); H.postMessage({ type: 'serve', port: m.port, opts: m.opts }, [m.port]); } else wait(m); };
+W.onerror = e => { o.textContent = 'Worker failed: ' + e.message; window.__result = { error: e.message }; };
+const ask = (m, t = []) => new Promise(r => { wait = r; W.postMessage(m, t); }), now = () => performance.now(), pct = (a, p) => { const b = [...a].sort((x, y) => x - y); return b.length ? +b[Math.min(b.length - 1, Math.floor(p * b.length))].toFixed(1) : null; };
+const t0 = now(), r = await ask({ type: 'init', helper: q.get('helper') !== '0', opts: { hands: true, face: q.get('face') === '1', points: q.get('points') || 'auto' } }), ready = now() - t0;
 if (r.type !== 'ready') { o.textContent = 'Could not start: ' + r.error; window.__result = r; } else {
-  const pic = await createImageBitmap(document.querySelector('img'), { resizeWidth: 1280, resizeHeight: 720 }), T = []; let last;
-  for (let k = 0; k < +(q.get('n') || 90); k++) { const img = await createImageBitmap(pic), a = performance.now(); last = await ask({ type: 'frame', img, w: 1280, h: 720, t: 100 + k / 30 }, [img]); if (k >= 30) T.push(performance.now() - a); if (last.type !== 'result') break; }
-  const S = last.r?.stats, res = window.__result = { browser: navigator.userAgent, finger_tracker: r.info.points, per_hand_ms: r.info.ms, not_used_because: r.info.why || undefined, hand_finder_on: r.info.delegate, start_s: +(ready / 1000).toFixed(1), frame_ms: T.length ? +med(T).toFixed(1) : null, slowest_ms: T.length ? +Math.max(...T).toFixed(1) : null, parts_ms: S && Object.fromEntries(Object.entries(S).map(([k, v]) => [k, +v.toFixed(1)])), hands: last.r?.hands?.map(h => h && { conf: +h.conf.toFixed(2), z: +h.T[2].toFixed(3) }), error: last.error };
-  o.textContent = `Finger tracker: ${res.finger_tracker}${res.per_hand_ms ? `, ${res.per_hand_ms} ms per hand` : ''}${res.not_used_because ? ` (${res.not_used_because})` : ''}\nHand finder on: ${res.hand_finder_on}\nOne camera frame, both hands: ${res.frame_ms} ms (slowest ${res.slowest_ms})\nReady after ${res.start_s} s\n\n${JSON.stringify(res, null, 1)}`;
+  const pic = document.querySelector('img'); await pic.decode(); const cv = new OffscreenCanvas(1280, 720), g = cv.getContext('2d'); let last, T = 0, home = null;
+  // one second there and back sideways, 9 cm or so, as in work at a counter
+  const draw = t => { const dx = 60 * Math.sin(2 * Math.PI * t / 1.4), dy = 20 * Math.sin(2 * Math.PI * t / 1.1); g.drawImage(pic, dx - 80, dy - 45, 1440, 810); return [dx, dy]; };
+  const film = async (fps, secs) => { const age = [], off = [], t1 = now(); let busy = false, shot = -1, n = 0, sent = 0, work = [];
+    while (now() - t1 < secs * 1000) { await new Promise(r => setTimeout(r, 2)); const k = Math.floor((now() - t1) / 1000 * fps); if (k === shot || busy) continue; shot = k; busy = true; const t = T + k / fps, taken = now(), [dx, dy] = draw(t), img = await createImageBitmap(cv); sent++;
+      ask({ type: 'frame', img, w: 1280, h: 720, t: 100 + t }, [img]).then(m => { busy = false; last = m; if (m.type !== 'result') return; n++; if (now() - t1 > 800) { age.push(now() - taken); work.push(m.r.stats.total); m.r.hands.forEach((h, i) => { if (!h) return; const u = (h.img[0] + h.img[18]) / 2 * 1280 - dx, v = (h.img[1] + h.img[19]) / 2 * 720 - dy; ((home ||= [[], []])[i]).push([u, v]); }); } }); }
+    await new Promise(r => setTimeout(r, 150)); T += secs + 1; return { fed_fps: fps, answers_per_second: +(n / secs).toFixed(1), answer_after_ms: pct(age, 0.5), slowest_5pct_ms: pct(age, 0.95) }; };
+  o.textContent = 'Measuring at the pace of a webcam…'; const S30 = await film(30, 4), S60 = await film(60, 4);
+  const wobble = home ? home.map(a => { if (a.length < 20) return null; const m = [0, 1].map(i => pct(a.map(p => p[i]), 0.5)); return pct(a.map(p => Math.hypot(p[0] - m[0], p[1] - m[1])), 0.5); }) : null, st = last.r?.stats;
+  const res = window.__result = { browser: navigator.userAgent, finger_tracker: r.info.points, per_hand_ms: r.info.ms, not_used_because: r.info.why || undefined, hand_finder_on: r.info.delegate, hand_finder_apart: r.info.apart, start_s: +(ready / 1000).toFixed(1), at_30: S30, at_60: S60, parts_ms: st && Object.fromEntries(Object.entries(st).map(([k, v]) => [k, +v.toFixed(1)])), follows_within_px_of_1280: wobble, hands: last.r?.hands?.map(h => h && { conf: +h.conf.toFixed(2), z: +h.T[2].toFixed(3) }), error: last.error };
+  o.textContent = `Finger tracker: ${res.finger_tracker}${res.per_hand_ms ? `, ${res.per_hand_ms} ms per hand` : ''}${res.not_used_because ? ` (${res.not_used_because})` : ''}\nHand finder on: ${res.hand_finder_on}${res.hand_finder_apart ? ', in its own worker' : ''}\nCamera at 30 pictures a second: ${S30.answers_per_second} answers a second, each after ${S30.answer_after_ms} ms\nCamera at 60 pictures a second: ${S60.answers_per_second} answers a second, each after ${S60.answer_after_ms} ms\nReady after ${res.start_s} s\n\n${JSON.stringify(res, null, 1)}`;
 }
 </script>

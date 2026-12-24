@@ -224,15 +224,19 @@ the hand's own momentum; the network's 3D guess only settles which way a finger
 points when the picture cannot tell.
 
 One camera frame goes through this (`pipeline.js`, in a worker, so that a slow
-frame never holds up the picture):
+frame never holds up the kitchen):
 
 1. The fitted hands are moved ahead to the time the frame was taken.
 2. Each hand is cropped **where it is about to be**, and RTMPose (a second hand
    network) places 21 points in the crop. If the other hand intrudes it is
    painted out.
-3. MediaPipe looks at the whole frame to find hands and tell left from right: on
-   every frame until both are followed well, while they are close together, and
-   whenever the finger network could not make out a hand; otherwise on every fourth.
+3. MediaPipe looks at the whole frame to find hands and tell left from right: when
+   it is free and not both hands are followed well, or they are close together, or
+   the finger network could not make out a hand; otherwise on every fourth frame. It
+   takes two or three times as long as RTMPose, so it runs in a second worker and is
+   not waited for. Its answer is used a frame or two later, compared with where the
+   fitted hands were when its picture was taken and moved on by as much as they have
+   moved since.
 4. The hands are fitted to the points, and the grasp is read from them. Where the
    finger network has nothing to say about a hand, MediaPipe's points stand in. If
    the fit has meanwhile lost its hand (to the other one, when they cross), the hand
@@ -244,7 +248,7 @@ seen (DexYCB, four people) and is taken out.
 
 RTMPose needs WebGPU to be fast enough. A graphics processor that cannot run it
 properly returns zeros without any error, so at start-up it is first asked for a
-known answer, then timed. If the answer is wrong, if it takes more than 14 ms per
+known answer, then timed. If the answer is wrong, if it takes more than 20 ms per
 hand, or if there is no WebGPU (older browsers, Safari before 26), MediaPipe's own
 points feed the same fit every frame, and the preview says "basic". The page also
 switches to that if the graphics processor stops answering on the way.
