@@ -11,4 +11,4 @@ window.__filmReady = null; (async (url) => {
   const stream = gen ? new MediaStream([gen]) : cv.captureStream(30), fake = async c => { cam.log.push(1); while (drawn < 0) await new Promise(r => setTimeout(r, 30)); return stream; };
   MediaDevices.prototype.getUserMedia = fake; navigator.mediaDevices.getUserMedia = fake; MediaDevices.prototype.enumerateDevices = async () => [{ kind: 'videoinput', deviceId: 'film', label: 'filmed participant', groupId: 'x' }];
   window.__filmReady = { ok: navigator.mediaDevices.getUserMedia === fake && MediaDevices.prototype.getUserMedia === fake, frames: N, generator: !!gen, started: !!window.__sandwich };
-})('https://raw.githubusercontent.com/samuelling/sandwichestime/film-test/calfront_00.bin').catch(e => { window.__filmReady = { err: String(e) }; });
+})('https://raw.githubusercontent.com/samuelling/sandwichestime/film-test/' + (window.__filmName || 'calfront_00') + '.bin').catch(e => { window.__filmReady = { err: String(e) }; });
