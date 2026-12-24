@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Download the CC0 Poly Haven assets used by the kitchen into assets/.
+"""Download the CC0 Poly Haven models that lie about the kitchen (the distractors) into assets/.
 
 Everything here is CC0 (https://polyhaven.com/license). Re-run any time; files
 that already exist with the right size are skipped.
 
-    python3 tools/fetch_assets.py            # models + textures + hdri
+    python3 tools/fetch_assets.py            # models
     python3 tools/fetch_assets.py --dry-run  # report sizes only
     python3 tools/fetch_assets.py --force    # re-download everything
 
-Afterwards: sh tools/compress_models.sh (meshopt geometry) and python3 tools/make_lite.py (standard-detail textures).
+Afterwards: sh tools/compress_models.sh (meshopt geometry), python3 tools/squeeze_pictures.py (smaller JPEGs) and python3 tools/make_lite.py
+(the light set for phones). The kitchen and the sandwich things are made from other material: tools/fetch_sources.py.
 """
 import json, os, sys, urllib.request, argparse
 
@@ -31,25 +32,10 @@ MODELS = {
     "wine_bottles_01": "1k", "wicker_basket_01": "1k", "multi_cleaner_bottle": "1k",
     "ceramic_vase_01": "1k", "pot_enamel_01": "1k", "brass_pan_01": "1k",
     "wooden_bowl_02": "1k", "carved_wooden_plate": "1k", "russian_food_cans_01": "1k",
-    # decor / appliances
-    "potted_plant_04": "1k", "potted_plant_01": "1k", "wall_clock": "1k",
-    "bar_chair_round_01": "1k",
-    # the rest of the room (src/scene/room.js): breakfast table, sideboard, pictures, plants, odds and ends
-    "wooden_table_02": "1k", "painted_wooden_chair_01": "1k", "modern_ceiling_lamp_01": "1k",
-    "hanging_picture_frame_01": "1k", "hanging_picture_frame_02": "1k",
-    "standing_picture_frame_01": "1k", "potted_plant_02": "1k", "wicker_basket_02": "1k",
-    "wooden_broom": "1k", "book_encyclopedia_set_01": "1k", "ceramic_vase_02": "1k", "ceramic_vase_04": "1k",
+    # decor
+    "potted_plant_04": "1k",
 }
-# large pieces seen across the room keep 1k textures in the standard-detail set (tools/make_lite.py)
-FURNITURE = ["wooden_table_02", "painted_wooden_chair_01", "hanging_picture_frame_01", "hanging_picture_frame_02"]
-TEXTURES = {  # id -> (res, maps)
-    "herringbone_parquet": ("2k", ["diff", "nor_gl", "rough"]),
-    "white_plaster_02": ("1k", ["diff", "nor_gl", "rough"]),
-    "white_oak_veneer": ("1k", ["diff", "nor_gl", "rough"]),
-    "rough_linen": ("1k", ["diff", "nor_gl", "rough"]),
-}
-HDRIS = {"lythwood_room": "1k"}
-
+TEXTURES, HDRIS = {}, {}      # the kitchen itself is built in Blender from the scans in tools/fetch_sources.py
 
 FORCE = False
 UA = {"User-Agent": "sandwichestime-asset-fetch/1.0 (research; CC0 assets)"}

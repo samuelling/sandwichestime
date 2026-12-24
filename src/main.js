@@ -1,13 +1,12 @@
 // sandwichestime — bootstrap: renderer, kitchen, layout, inputs, gaze, logging.
 import * as THREE from 'three';
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { World } from './core/world.js';
-import { buildMaterials, setMaxAnisotropy, setAssetDetail } from './scene/materials.js';
-import { buildKitchen } from './scene/kitchen.js';
-import { buildRoom } from './scene/room.js';
+import { Things } from './scene/things.js';
+import { House, buildHouse } from './scene/house.js';
+import { houseManager, setSurfaceAnisotropy, setDetail } from './scene/surfaces.js';
 import { buildLayout, modelManager } from './scene/layout.js';
-import { Shadows, View } from './scene/view.js';
-import { Hand, HandRig } from './interact/hand.js';
+import { Movers, View, Lamps } from './scene/view.js';
+import { Hand, HandRig, loadArms } from './interact/hand.js';
 import { Manipulator } from './interact/manip.js';
 import { MouseInput, Body } from './interact/mouse.js';
 import { TouchInput } from './interact/touch.js';
@@ -30,9 +29,9 @@ import { toast } from './util/util.js';
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 const form = $('#setup');
-// Phones and tablets: touch controls, the low-memory asset set and no post-processing by default (URL parameters still override).
+// Phones and tablets: touch controls, the smaller pictures and the simpler way of drawing by default (URL parameters still override).
 const coarse = matchMedia('(pointer: coarse)').matches, small = Math.min(screen.width, screen.height) < 700;
-if (coarse) { form.elements.input.value = 'touch'; form.elements.quality.checked = false; form.elements.saliency.checked = false; if (small) { form.elements.distractors.value = 'sparse'; form.elements.room.value = 'plain'; } }
+if (coarse) { form.elements.input.value = 'touch'; form.elements.quality.checked = false; form.elements.saliency.checked = false; form.elements.detail.value = 'lite'; if (small) { form.elements.distractors.value = 'sparse'; form.elements.room.value = 'plain'; } }
 for (const [k, v] of params) { const el = form.elements[k]; if (el) { if (el.type === 'checkbox') el.checked = v !== '0'; else { if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === v)) el.add(new Option(v, v)); el.value = v; } } }
 // ---- loading screen and visible errors: nothing should ever fail as a silent black screen ----
 const loadEl = $('#loading');
@@ -61,55 +60,49 @@ function readConfig() {
   return c;
 }
 
+// where the drawn arms come from: the shoulders below and beside the eyes
+const _eye = new THREE.Vector3(), _sh = [new THREE.Vector3(), new THREE.Vector3()], shoulderBelow = (eye, yaw, side) => { const v = _sh[side === 'L' ? 0 : 1].set(side === 'L' ? -0.20 : 0.20, -0.36, -0.03); return v.applyAxisAngle(THREE.Object3D.DEFAULT_UP, yaw).add(eye); };
+const headYaw = cam => { const d = new THREE.Vector3(0, 0, -1).transformDirection(cam.matrixWorld); return Math.atan2(-d.x, -d.z); };
+
 async function start(cfg) {
   $('#landing').hidden = true;
   loading.show('Setting up the kitchen…'); loading.progress(0, 1, 'Starting…');
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));      // let the loading screen paint before the heavy work
   const counts = new Map(), tick = m => (url, done, total) => { counts.set(m, [done, total]); let d = 0, t = 0; for (const [a, b] of counts.values()) { d += a; t += b; } loading.progress(d, t); };
-  THREE.DefaultLoadingManager.onProgress = tick('default'); modelManager.onProgress = tick('models');
+  THREE.DefaultLoadingManager.onProgress = tick('default'); modelManager.onProgress = tick('models'); houseManager.onProgress = tick('house');
   const slow = setTimeout(() => { const el = loadEl.querySelector('.t'); if (!loadEl.hidden && !loadEl.classList.contains('err')) el.textContent = 'Still loading… (slow connection?)'; }, 25000);
   // scene/view.js draws the picture, except in a headset and in scripted runs; there it needs no smoothing of its own on the canvas
-  const canvas = $('#view'), viewed = cfg.input !== 'xr' && !params.get('fast') && params.get('view') !== '0', dots = +params.get('pr') || Math.min(devicePixelRatio, 2);
+  const canvas = $('#view'), viewed = cfg.input !== 'xr' && (params.get('fast') ? params.get('view') === '1' : params.get('view') !== '0'), dots = +params.get('pr') || Math.min(devicePixelRatio, 2);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !viewed, powerPreference: 'high-performance' });
   renderer.setPixelRatio(params.get('fast') && !params.get('pr') ? 0.5 : dots); renderer.setSize(innerWidth, innerHeight);
-  renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = 1.0;
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.CustomToneMapping;      // the film curve of scene/light.js
   renderer.xr.enabled = cfg.input === 'xr';
-  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); loading.fatal('The browser dropped the graphics context, usually because it ran out of memory. Try fewer distractors, standard texture detail, or switching off high-quality rendering.'); });
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); loading.fatal('The browser dropped the graphics context, usually because it ran out of memory. Try the plain room, light texture detail, fewer distractors, or switching off “best picture”.'); });
   renderer.debug.onShaderError = (gl, program, vs, fs) => { const log = gl.getProgramInfoLog(program) || gl.getShaderInfoLog(fs) || gl.getShaderInfoLog(vs) || 'unknown'; report('Shader failed to compile: ' + log); };
-  setMaxAnisotropy(renderer.capabilities.getMaxAnisotropy());
+  setDetail(cfg.detail); setSurfaceAnisotropy(renderer.capabilities.getMaxAnisotropy());
   const scene = new THREE.Scene(); scene.background = new THREE.Color(0xd9d2c6);
   const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.03, 30);
   // Wide screens: 56° vertical. Narrow / portrait screens: widen so about 66° of the counter is still visible left to right.
   const fitCamera = () => { const a = innerWidth / innerHeight; camera.aspect = a; camera.fov = a >= 1.3 ? 56 : Math.min(98, 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(33)) / a))); camera.updateProjectionMatrix(); };
-  fitCamera(); setAssetDetail(cfg.detail);
+  fitCamera();
   const world = new World(scene);
-  window.__sandwich = { get headTracker() { return headTracker; }, get view() { return view; }, get shadows() { return shadows; }, world, scene, camera, renderer, cfg };
+  window.__sandwich = { get headTracker() { return headTracker; }, get view() { return view; }, get movers() { return movers; }, world, scene, camera, renderer, cfg };
 
+  const took = {}; let lap_ = performance.now(); const lap = k => { const t = performance.now(); took[k] = Math.round(t - lap_); lap_ = t; };      // ms per step of the start, for the log
   const [manifest, taskDef] = await Promise.all([fetch('assets/manifest.json').then(r => r.json()), fetch('task/sandwich_task.json').then(r => r.json())]);
-  const M = buildMaterials(manifest); world.M = M;
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const hdr = await new HDRLoader().loadAsync('assets/' + manifest.hdri.lythwood_room);
-  scene.environment = pmrem.fromEquirectangular(hdr).texture; scene.environmentIntensity = 0.45; hdr.dispose();
-  const kitchen = buildKitchen(world, M);
-  const [L, room] = await Promise.all([buildLayout(world, kitchen, M, manifest, cfg), buildRoom(world, kitchen, M, manifest, cfg)]);
-  // Reflections of this room, not of the HDRI's: capture the lit kitchen from the work area and use that as the environment.
-  if (params.get('roomenv') !== '0') {
-    scene.updateMatrixWorld(true);
-    const roomEnv = pmrem.fromScene(scene, 0, 0.05, 14, { size: 256, position: new THREE.Vector3(0, 1.3, -0.12) });
-    scene.environment = roomEnv.texture; scene.environmentIntensity = 0.9;
-  }
-  pmrem.dispose();
+  const tone = cfg.handtone || 'tone3', armsHere = loadArms('assets/', tone); armsHere.catch(() => {});
+  const house = await House.load(renderer, 'assets/house/', { plain: cfg.room === 'plain' }); scene.environment = house.env; const kitchen = buildHouse(world, house), room = { detail: cfg.room === 'plain' ? 'plain' : 'full', placements: house.placements() }; lap('house');
+  const things = await Things.load(house.pictures, house.base), L = await buildLayout(world, kitchen, things, manifest, cfg); lap('things');
   clearTimeout(slow);
 
   // hands
   const hands = [new Hand('L'), new Hand('R')];
-  const rigs = hands.map(h => new HandRig(scene, h.side, { tone: cfg.handtone }));
+  await armsHere.catch(() => {}); const rigs = hands.map(h => new HandRig(scene, h.side, { tone, pictures: house.pictures })); await Promise.all(rigs.map(r => r.loading)); lap('hands');
   const manip = new Manipulator(world, L.task, cfg, taskDef);
   const body = new Body(); body.applyToCamera(camera);
 
   let meta = { participant: cfg.participant, session: cfg.session, condition: cfg.condition, layout: cfg.layout, seed: cfg.seed, distractors: cfg.distractors,
-    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.9.4' };
+    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.10.0' };
   const logger = new Logger(meta); meta = logger.meta;      // the logger keeps its own copy: later additions (camera, aids, head, room) must go to that one
   logger.layout = { placements: L.placements, counterY: 0.91, room: room.placements };
   logger.task = taskDef;
@@ -140,7 +133,7 @@ async function start(cfg) {
   if (input?.reacher) input.reacher.onLimit = () => toast('Out of reach: step sideways or use the other hand', 2600);
   if (cfg.input === 'xr') xrHands = new XRHands(renderer, scene, hands, world.bus);
   const aids = cfg.aids !== 'off' && cfg.input !== 'autopilot' ? new GraspAids(scene, world, hands, manip, camera) : null;
-  meta.aids = !!aids; meta.handtone = cfg.handtone || 'neutral'; if (webcamHands) meta.webcammap = webcamHands.mapping;
+  meta.aids = !!aids; meta.handtone = tone; if (webcamHands) meta.webcammap = webcamHands.mapping;
   if (headOn) { headTracker = new HeadTracker(vision, world.bus, { flipYaw: params.get('headflip') === '1' }); if (preview) preview.head = headTracker; }
   meta.head = headOn ? 'webcam' : 'off'; meta.room = room.detail;
 
@@ -166,18 +159,25 @@ async function start(cfg) {
   // ---- rendering ----
   // The picture gets as many pixels as this computer can draw in a fixed share of each 1/60 s. With webcam hands that is less
   // than half: the rest belongs to the networks that follow them.
-  const shadows = new Shadows(renderer, scene, world); let view = null;
-  const draw = () => { shadows.update(hands.some(h => h.tracked)); if (view) view.render(); else renderer.render(scene, camera); };
-  const plainly = why => { view?.release(); view = null; meta.picture = { ...meta.picture, plain: String(why).slice(0, 200) }; console.warn('drawing the plain way:', why); };
+  const movers = new Movers(renderer, scene, world); let view = null;
+  let shade = null;      // without the view: the shadows of what moves, looked up while drawing
+  const draw = () => {
+    movers.update(hands.some(h => h.tracked)); if (view) { view.render(); return; }
+    if (shade === null) shade = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float') ? new Lamps(renderer, scene, { n: 512, together: true }) : false;
+    if (shade) { if (movers.moved) shade.light(); shade.on(); } renderer.render(scene, camera); if (shade) shade.off();
+  };
+  const plainly = why => { view?.release(); view = null; shade = false; meta.picture = { ...meta.picture, plain: String(why).slice(0, 200) }; console.warn('drawing the plain way:', why); };
   if (viewed) {
     if (vision) vision.paused = true; loadEl.querySelector('.t').textContent = 'Setting up the picture…'; loading.progress(1, 1, 'Trying out the graphics…');
     try {
-      view = new View(renderer, scene, camera, { corners: cfg.quality, top: dots }); if (cfg.input === 'webcam') Object.assign(view, { share: 0.6, hands: () => vision.stats?.total }); shadows.update(false);
-      meta.picture = params.get('pr') ? { pixelRatio: dots } : await view.tune(cfg.input === 'webcam' ? 7 : 12); if (params.get('pr')) view.render(false);
+      view = new View(renderer, scene, camera, movers, { rich: cfg.quality, top: dots }); if (cfg.input === 'webcam') Object.assign(view, { share: 0.6, hands: () => vision.stats?.total }); movers.update(false);
+      lap('controls'); await view.prepare((n, all) => loading.progress(n, all, `Preparing the graphics: ${n} of ${all}`)); lap('shaders'); loading.progress(1, 1, 'Trying out the graphics…');
+      meta.picture = params.get('pr') ? { pixelRatio: dots } : await view.tune(cfg.input === 'webcam' ? 7 : 12); if (params.get('pr')) view.render(false); else if (!meta.picture.software) await view.around();
       if (!view.works()) plainly('the picture stayed black');
     } catch (err) { plainly(err.message); }
-    if (vision) vision.paused = false;
+    if (vision) vision.paused = false; lap('picture');
   }
+  meta.loading = took;
   addEventListener('resize', () => { fitCamera(); if (view) view.size(); else renderer.setSize(innerWidth, innerHeight); });
 
   // ---- HUD ----
@@ -236,14 +236,18 @@ async function start(cfg) {
     }
     if (autopilot && autopilot.done && !ended && tTrial > 3) endTrial();
   }
-  renderer.setAnimationLoop((tms) => {
+  const drawHands = dt => {
+    const xr = renderer.xr.isPresenting, cam = xr ? renderer.xr.getCamera() : null, yaw = xr ? headYaw(cam) : body.yaw, eye = xr ? cam.position : _eye.set(body.x, body.eye, body.z);
+    rigs.forEach((r, i) => r.update(hands[i], shoulderBelow(eye, yaw, hands[i].side), yaw, dt));
+  };
+  const loop = tms => {
     const now = performance.now(); if (webcamHands && !simSteps && (view ? !view.due(now) : now - lastT < 11)) return;      // (a 120 Hz screen: every other refresh)
     const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
     try {
       if (simSteps) { for (let k = 0; k < simSteps && !ended; k++) step(1 / 60, tms, true); }
       else step(dt, tms, false);
     } catch (err) { window.__errors = (window.__errors || []); if (window.__errors.length < 5) { window.__errors.push(String(err.stack || err)); console.error(err); } }
-    rigs.forEach((r, i) => r.update(hands[i], renderer.xr.isPresenting ? null : body.shoulder(hands[i].side)));
+    drawHands(simSteps ? simSteps / 60 : dt);
     aids?.update(); preview?.update(now);
     fpsN++; fpsT += dt; if (fpsT > 0.5) { $('#fps').textContent = `${Math.round(fpsN / fpsT)} fps`; fpsN = 0; fpsT = 0; }
     if (input && !ended) { const h = hands[input.active]; $('#hand-ind').textContent = `${h.side === 'L' ? 'left' : 'right'} hand${h.holding ? ` · holding ${h.holding.id}` : h.hover ? ` · ${h.hover.id}` : ''}`; }
@@ -254,7 +258,8 @@ async function start(cfg) {
     if (aoiAt !== null) { const t = aoiAt; aoiAt = null; aoiBuf.later(view).then(stats => { if (stats) logger.aoi(t, stats); }).catch(err => console.warn('labelled picture:', err)); }
     const change = view?.watch(now); if (change) world.bus.emit('picture', change);
     if (!shown) { shown = true; loading.hide(); }
-  });
+  };
+  renderer.setAnimationLoop(loop);
   // ---- calibration (with the scene already live), then start the trial ----
   (async () => {
     if (webcamHands) {
@@ -277,5 +282,5 @@ async function start(cfg) {
     $('#instruction').textContent = instruction;
     setTimeout(begin, cfg.input === 'autopilot' ? 300 : 800);
   })();
-  window.__sandwich = { ...window.__sandwich, webcamHands, vision, hands, manip, logger, monitor, L, kitchen, autopilot, gaze, body, endTrial };
+  window.__sandwich = { ...window.__sandwich, webcamHands, vision, hands, manip, logger, monitor, L, kitchen, autopilot, gaze, body, endTrial, drawHands, loop, draw };
 }

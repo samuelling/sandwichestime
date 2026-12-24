@@ -25,7 +25,9 @@ export class AOIBuffer {
     const { renderer, scene, camera } = this, prevRT = renderer.getRenderTarget(), swapped = [], hidden = [];
     scene.traverse(o => {
       if ((!o.isMesh && !o.isInstancedMesh) || o.userData.shadowOnly) return;
-      if (o.userData.isHand) { if (o.visible) { hidden.push(o); o.visible = false; } return; }
+      if (o.userData.isHand || o.userData.drawOnly) {      // hands do not count; and what is only drawn (the house's surfaces, the garden) has unseen copies that carry the labels
+        if (o.visible) { hidden.push(o); o.visible = false; } return;
+      }
       const label = this.world.aoiOf(o) || (o.userData.noAOI ? this.parentLabel(o) : null);
       swapped.push([o, o.material]);
       o.material = label ? this.idMat(label) : this.black || (this.black = new THREE.MeshBasicMaterial({ color: 0 }));

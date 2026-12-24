@@ -1,7 +1,7 @@
-"""Small modelling library on top of Blender's bmesh, used by build_room_kit.py.
+"""Small modelling library on top of Blender's bmesh, used by build_room_kit.py, counter_wall.py and build_props.py.
 
 Everything is authored in the app's coordinates (metres, Y up, as in three.js) and converted to Blender's Z-up
-only when a part is finished, so the numbers here are the numbers in src/scene/room.js.
+only when a part is finished, so the numbers are those of the page.
 Pieces are built as temporary bmeshes ("tb"), bevelled, UV-mapped, and absorbed into a Part: one object per part,
 one primitive per material.
 """

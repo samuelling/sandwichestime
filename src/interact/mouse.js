@@ -23,8 +23,9 @@ export class Body {
   }
 }
 
-export function palmDownQuat(yaw, pitchDown = 0.45) {
-  return new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2 - pitchDown, yaw, 0, 'YXZ'));
+// A hand held over the counter: palm down, the fingers dipping a little and pointing slightly inward.
+export function palmDownQuat(yaw, side = null, dip = 0.16) {
+  return new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2 - dip, yaw + (side === 'L' ? -0.2 : side === 'R' ? 0.2 : 0), 0, 'YXZ'));
 }
 
 export class MouseInput {
@@ -37,7 +38,7 @@ export class MouseInput {
     this.closure = [0.1, 0.1];
     this.keys = new Set(); this.dragLook = null; this.toggle = [false, false];
     this.bus = world.bus;
-    hands.forEach((h, i) => { h.tracked = true; h.poseSynthetic(this.targets[i], palmDownQuat(0), 0.1); });
+    hands.forEach((h, i) => { h.tracked = true; h.poseSynthetic(this.targets[i], palmDownQuat(0, h.side), 0.1); });
     canvas.addEventListener('pointermove', e => {
       const r = canvas.getBoundingClientRect();
       this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -87,7 +88,7 @@ export class MouseInput {
       this.smooth[k].lerp(this.targets[k], 1 - Math.exp(-dt * 18));
       const want = hh.holding || hh.pinch ? 1 : 0.12;
       this.closure[k] += (want - this.closure[k]) * (1 - Math.exp(-dt * 16));
-      hh.poseSynthetic(this.smooth[k], palmDownQuat(this.body.yaw), this.closure[k]);
+      hh.poseSynthetic(this.smooth[k], palmDownQuat(this.body.yaw, hh.side), this.closure[k]);
       hh.track(dt);
     });
   }

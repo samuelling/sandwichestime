@@ -1,8 +1,6 @@
 // Cartoon hands that act out each calibration pose before the participant tries it.
-// They are drawn from the same canonical hand shape the tracker is tested with
-// (POSE in interact/hand.js), seen as in the mirrored camera picture: palms
-// toward the screen, fingers up, thumbs pointing inward.
-import { POSE } from '../interact/hand.js';
+// They are drawn from a simple flat hand, seen as in the mirrored camera picture:
+// palms toward the screen, fingers up, thumbs pointing inward.
 import { HAND_COL } from './campreview.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -11,18 +9,26 @@ const seg = (t, a, b) => ease((t - a) / (b - a));      // 0 before a, 1 after b,
 const FINGERS = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
 const WIDTH = [0.021, 0.018, 0.019, 0.0175, 0.0155];   // finger thickness in metres: thumb, index, middle, ring, little
 const FILL = '#f6efe3';
+// 21 landmarks of a flat left hand: wrist at the origin, +y toward the fingers, +x toward the thumb (m)
+const OPEN = [[0, 0, 0], [0.022, 0.028, -0.008], [0.04, 0.048, -0.014], [0.054, 0.068, -0.018], [0.064, 0.088, -0.02],
+  [0.026, 0.09, 0], [0.029, 0.126, 0], [0.03, 0.149, 0], [0.031, 0.17, 0],
+  [0.006, 0.095, 0], [0.006, 0.136, 0], [0.006, 0.162, 0], [0.006, 0.183, 0],
+  [-0.013, 0.09, 0], [-0.015, 0.126, 0], [-0.016, 0.149, 0], [-0.017, 0.167, 0],
+  [-0.029, 0.08, 0], [-0.034, 0.106, 0], [-0.036, 0.123, 0], [-0.038, 0.139, 0]];
 // The tracker's pinch curls the fingers toward the camera, which head-on reads as a fist. The cartoon pinches the way it
 // should look from the front instead: index curls over to meet the thumb in a clear "O", the other fingers stay up.
-const PINCH2D = POSE.OPEN.map(a => [a[0], a[1]]);
+const PINCH2D = OPEN.map(a => [a[0], a[1]]);
 Object.assign(PINCH2D, { 2: [0.044, 0.052], 3: [0.063, 0.074], 4: [0.071, 0.103], 6: [0.03, 0.128], 7: [0.054, 0.139], 8: [0.07, 0.117],
   10: [0.006, 0.134], 11: [0.008, 0.158], 12: [0.01, 0.177], 14: [-0.015, 0.124], 15: [-0.017, 0.146], 16: [-0.019, 0.163] });
 // a fist, flattened: knuckles in a rounded row, fingers folded under, thumb across the front
-const FIST2D = POSE.FIST.map(a => [a[0], a[1]]);
+const FIST2D = OPEN.map(a => [a[0], a[1]]);
+for (const [m, k] of [[5, 1], [9, 1.05], [13, 1], [17, 0.85]]) { const [x, y] = OPEN[m]; FIST2D[m + 1] = [x, y + 0.006 * k]; FIST2D[m + 2] = [x, y - 0.0157 * k]; FIST2D[m + 3] = [x, y - 0.022 * k]; }
+Object.assign(FIST2D, { 1: [0.022, 0.028], 2: [0.032, 0.05], 3: [0.022, 0.068], 4: [0.006, 0.075] });
 
 // 21 canvas points for one hand. (u, v): palm centre as a fraction of the rect; k: size (rect heights per metre).
 function handPoints(side, pinch, u, v, k, r, squash = 1, fist = 0) {
   const m = side === 'R' ? -1 : 1;
-  const wl = POSE.OPEN.map((a, i) => { const b = PINCH2D[i], f = FIST2D[i], x = lerp(lerp(a[0], b[0], pinch), f[0], fist), y = lerp(lerp(a[1], b[1], pinch), f[1], fist); return [-x * m, -y]; });
+  const wl = OPEN.map((a, i) => { const b = PINCH2D[i], f = FIST2D[i], x = lerp(lerp(a[0], b[0], pinch), f[0], fist), y = lerp(lerp(a[1], b[1], pinch), f[1], fist); return [-x * m, -y]; });
   const pc = [0, 5, 17].reduce((p, i) => [p[0] + wl[i][0] / 3, p[1] + wl[i][1] / 3], [0, 0]);
   return wl.map(([x, y]) => [r.x + u * r.w - k * (x - pc[0]) * r.h, r.y + v * r.h + k * (y - pc[1]) * r.h * squash]);      /* squash < 1: a flat hand seen from above, foreshortened */
 }

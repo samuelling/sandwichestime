@@ -145,75 +145,103 @@ and model recovery before any real data are trusted.
 ## The room
 
 Head tracking lets a participant look anywhere, so the kitchen is a complete
-room rather than a set with one finished wall. Like a film set that has to
-survive the actor turning round, every direction ends in something built.
+room rather than a set with one finished wall. Since v0.10 it is meant to pass
+for a photograph. What makes a picture look rendered is mostly the light: a
+browser can work out a lamp and its shadow in time, but not light that has
+bounced from the worktop to the wall to the underside of a shelf. That light is
+the same in every session, because the room, the lamps and the sun never change.
+So it is worked out once, properly, and stored, and only what moves is lit live.
 
-* **Shell** (`src/scene/room.js`): left wall, right wall with a second window,
-  rear wall with a doorway, and a short hall beyond it with its own light, so
-  the open door shows a lit space and not a void. Walls are single-sided sheets
-  cut with their openings, in world coordinates so plaster and parquet keep one
-  texture scale.
-* **Kit** (`tools/blender/build_room_kit.py` → `assets/models/room_kit`): the
-  parts that have to look made rather than extruded are modelled in Blender
-  through its Python module: a four-panel door with raised fields and a knob,
-  moulded door lining and architraves, casement windows with glazing bars,
-  stays and a sill, a cornice and skirting swept round the room, a column
-  radiator with valves and pipes, a plate-rack dresser with turned knobs and
-  its crockery, a peg rail, switch and socket plates, Roman blinds. The apron,
-  tea towel and table runner are cloth simulations (pinned at the pegs, or
-  dropped over a table-sized collider) baked to meshes. About 64,000 triangles,
-  0.6 MB. Parts are named nodes; materials are named and replaced at load with
-  the app's own (`kitMaterials`), so paint, brass and oak match the cabinets.
-  Meshopt stores each part's de-quantisation transform on its node, so parts
-  are placed by a wrapper group and the node itself is never moved.
-* **Furniture**: CC0 Poly Haven scans (table, painted chairs, pendant, picture
-  frames, plants, basket, broom, books, vases). The four heaviest are thinned
-  with meshopt's simplifier before compression (`SIMPLIFY` in
-  `tools/compress_models.sh`), which takes about 210,000 triangles out of the
-  room with no difference visible from the counter. The scans' picture glass is
-  exported opaque and is replaced with clear glass; the tall frame shipped with
-  a placeholder card and carries a lemon-branch print drawn in a canvas.
-* **Light**: the sun's shadow camera is fitted to the whole room and hall
-  (4096 map), so nothing is lit through a wall. The directional sun is tuned
-  for the counter; a second, narrow beam along the same direction enters the
-  side window only and lays the patch of sun on the table and floor. That beam
-  and the pendant light reach nothing that moves, so their shadow maps are
-  drawn once and kept.
+* **Shapes** (`tools/blender/`): worktop, tiles, cabinets, sink, tap, hob,
+  hood, shelves, windows, doors, dresser, radiator and mouldings are modelled in
+  Blender, with bevels, gaps and slightly crooked tiles. Cloth (blinds, apron,
+  towel, runner, the bread bag, the sleeves) is draped by simulation. Furniture,
+  plants and food are CC0 scans. The house is about 250,000 triangles; triangles
+  that nobody can see from anywhere are left out.
+* **Materials** (`scene/surfaces.js`): scanned or drawn textures laid out in
+  metres, so the grain has one scale everywhere, with fine relief and with
+  roughness that varies the way touched surfaces do.
+* **Stored light** (`tools/blender/bake_house.py`): a path tracer (Blender's
+  Cycles) follows the light through up to seven bounces. Two lightmaps of
+  2048 × 2048 hold it for the counter wall (a texel is 3.7 mm there) and for the rest;
+  small, slim and scanned things have it at their vertices. Light that has bounced
+  is kept apart from the light that comes straight from the sky in either window
+  and from the strip under the shelf, one number each, because something that
+  moves can stand in the way of those.
+* **Things that move** take their light from a grid of 7,020 points in the air over
+  the counter, closest together just above the worktop. Each knows how much bounced
+  light comes from six directions, and where each lamp lies and how strong it is.
+* **Mirrors**: glaze, steel, glass and polished stone reflect two path-traced
+  panoramas of the room, looked up along the line from the surface to
+  the wall or the worktop that it would hit. The worktop also mirrors, live, whatever
+  moves above it. The sink mirrors itself.
+* **Film**: light is mixed as light (no value is cut off at white) and turned into
+  a picture by the film curve that Blender uses (AgX), at the very end.
+* **How strong each lamp is** was chosen with `render_house.py --lamps`, which
+  renders each lamp by itself so that any mixture can be judged at once. Morning
+  sun and sky do most of the work, and the strip under the shelf adds warmth.
+  Daylight from the side is also what gives things on the counter visible
+  shadows; under the strip alone they seemed to float.
 * **Data**: every part is a fixture with an AOI name (`table`, `chair`,
   `dresser`, `door`, `hall`, `window_side`, `picture`, `plant`, `radiator`,
   `apron`, …) and is listed in `layout.room` in the log, with `meta.room`
-  recording `full` or `plain`. Nothing in the room can be picked up.
-* **Cost**: about 590,000 triangles in the scene with the full room against
-  300,000 with `room=plain`, the default on phones.
+  recording `full` or `plain`. Nothing in the room can be picked up. Positions,
+  sizes and AOI names are those of v0.9: in the AOI picture of the same view the
+  share of every target changed by 0.7 percentage points or less, except for the
+  window blinds and the side window, which have a new shape, and for fruit. (The soap by
+  the sink, `sink_things`, is new.) A
+  lemon or an avocado used to stand on its end, the way it was scanned; now each
+  lies the way it would come to rest, at the place where the seed always put it.
+
+The path tracer also serves as a check. With the things of a real layout put into the
+Blender scene, `render_house.py` gives the same view as the page, and the two can be
+laid side by side. That is how most errors were found that a look at the page alone
+does not show: fruit that hovered a centimetre over the stone, a window frame that cast
+no shadow on moving things, a tap that mirrored too much of the sunny worktop.
+
+### The sandwich things
+
+Bread, bag, jars, lids, knife, plate, towel and bell are modelled at the sizes that the
+task logic uses (`scene/props.js`), so a mouth of a jar is where it is drawn. The crumb
+comes from scanned slices, at its real size. The bag is a tube of film that a cloth
+solver has crumpled round the loaf and gathered at the clip. Peanut butter and jelly on
+a slice have a thickness that follows how much has been spread where, and light and
+shine follow that relief.
 
 ### Drawing it in time
 
 The graphics processor is shared: while the kitchen is being drawn, the networks
-that follow the hands wait. Inside the furnished room the hand tracker of v0.8 fell
-from 50 answers a second to about 5, each 0.4 s late. `scene/view.js` draws the same
-picture with much less work:
+that follow the hands wait. Stored light costs only a look-up, which pays for the finer
+shapes and materials. `scene/view.js` does the rest, for each picture:
 
-* **Shadows.** Everything that casts one is copied once into a few batches, which
-  each lamp draws with one call, instead of some 300 objects one by one, for four
-  lamps, twice per picture. What can move is compared with its last pose first.
-* **Glass.** three.js draws the whole room a second time to have something to see
-  through the jars and the bread bag. Here glass looks at a copy of the picture,
-  taken when everything else has been drawn.
-* **Lamps.** A lamp that does not reach a point (outside its cone, behind the
-  surface, in shadow) is not worked out there. The room and the hall have eleven
-  lights; few of them reach any one point.
-* **Corners** (ambient occlusion) are darkened at half size, from the depths the
-  picture itself has left behind.
+* **Shadows of what moves.** How far moving things are is drawn from the sky in each
+  window, from the strip and from the sun (their outlines only, in one call per lamp, and
+  only if something has moved). At half the picture's size each point then asks how much
+  of each lamp it can still see; the farther away the thing in between, the softer
+  its shadow. The same step darkens corners where moving things come near.
+* **Contact.** What tells that a pear lies on the worktop, and does not float over it, is
+  the dark line where it touches. Seen from the eyes that line is mostly hidden, so the
+  things are also looked at from above (between which heights is there something?), and
+  from that follows how much of the room's light still reaches each place on the stone.
+  The lamps' shadows on the worktop are worked out there as well, on the stone and not on
+  the screen, so that a knife has a sharp shadow however few pixels the picture has.
+* **Glass** looks at a copy of the picture, taken when everything else has been
+  drawn, instead of having the room drawn a second time.
 * **Saliency.** The small copy for the saliency map is made from the picture on the
-  screen instead of drawing the scene again, and is read back without waiting.
-
-Like for like on a MacBook Pro (M6, window of 1512 × 851), one picture went from
-16.6 to 4.5 ms of graphics time, from 17.5 to 5.0 ms of script, and from 3,067 to
-264 draw calls.
+  screen, before the film curve, and is read back without waiting.
+* **Simpler ways.** With "best picture" off (the default on phones) the shadows
+  are looked up directly, with fewer samples (on the worktop and the wall behind it they
+  stay the same), and the worktop's mirror image and the glow are left out. Headsets and
+  `view=0` draw the same way without the finishing step.
 
 The picture gets as many pixels as this computer can draw in 7 ms with the webcam on,
 or 12 ms without. That is tried out behind the loading screen, after the graphics
 processor has been given some work to wake it up, and logged as `meta.picture`.
+On an Apple M6, 1200 × 754 pixels take 4 to 5 ms at the counter and 3 to 6.5 ms in the
+other directions, about what the plainer kitchen of v0.9 took. All shaders are asked for at
+once and the camera looks once round the room before the start, so that no new
+direction makes the picture halt; how long each step of the start took is logged as
+`meta.loading`.
 
 With the webcam on, a picture is drawn at every screen refresh for as long as the
 hands do not have to wait for it. If their answers take more than 33 ms, or refreshes
@@ -224,16 +252,30 @@ the pictures are heavy as well, they get a little smaller. Changes are logged as
 processor with little to do slows down until its work just fits: the same picture was
 timed at 4 to 6 ms when drawn 60 times a second, and at up to 28 ms when drawn 20
 times a second. v0.9.2 went by that time, and on the same computer often drew 20 to 30
-pictures a second for no reason. `view=0` in the URL draws the plain three.js way.
+pictures a second for no reason.
 
 ## Hands
 
 Every input source produces the same thing: 21 hand landmarks in world space, a
-grip point, a pinch state and a hand frame. `HandRig` turns the landmarks into a
-skinned hand (the 25-bone WebXR generic-hand mesh). Landmarks carry positions
-only, so each bone's orientation is built from the bone direction plus a palm
-reference axis, and that construction is calibrated once against the mesh's
-bind pose. In a headset the runtime's own joint poses are copied directly.
+grip point, a pinch state and a hand frame. What is drawn is a sculpted arm
+(from Blender's CC0 human base meshes) in a rolled-up sleeve.
+
+* **Bones** (`interact/rig.js`). The 25 joints of a WebXR hand, four more along the
+  forearm so that it twists as forearms do, and one for the upper arm. Landmarks
+  give positions only, so each bone is laid from its joint to the next, turned by a
+  palm reference, and stretched to fit: a participant's fingers are not as long as
+  the sculpt's, and it is their joints that must be where the tracker saw them. The
+  elbow follows from the wrist and a shoulder below and beside the eyes.
+* **Skin** (`tools/hands/make_skin.py`). Colour is painted in the hand's own space as
+  melanin and blood in separate layers, for five skin tones: redder fingertips and
+  knuckles, paler palms, veins, nails with their moons. Light that enters skin
+  comes out a little farther on, reddened; the shader adds that on the shadow side.
+* **Grasps** (`interact/grasps.js`). A mouse has no fingers. With mouse, touch or
+  autopilot the drawn hand therefore takes things the way people do: a slice or a
+  plate by the edge, a lid or a fruit from above, a jar round its side, a knife along
+  its handle. This changes only the drawing; grip points, landmarks in the
+  log and everything the task logic sees are as before. Tracked hands (webcam, headset)
+  are drawn exactly as they are tracked.
 
 ## Webcam control
 
@@ -476,11 +518,13 @@ camera on the screen, one overhead) took the place of the webcam of the live pag
 pictures a second, in Chrome on a MacBook Pro (M6): calibration (28 to 30 s), then 9 s
 of work, twice each.
 
-| in the furnished kitchen | v0.8.2 | v0.9.3 |
-|---|---|---|
-| answers a second (both hands) | 4 to 6 | 30 |
-| age of an answer, from when the page got the picture | 370 to 410 ms | 12 to 13 ms (90th percentile 15 to 17) |
-| kitchen pictures a second | not recorded | 59 to 60 |
+| in the furnished kitchen | v0.8.2 | v0.9.3 | v0.10 |
+|---|---|---|---|
+| answers a second (both hands) | 4 to 6 | 30 | 30 |
+| age of an answer, from when the page got the picture | 370 to 410 ms | 12 to 13 ms (90th percentile 15 to 17) | 12 to 13 ms (21 to 22) |
+| kitchen pictures a second | not recorded | 59 to 60 | 59 |
+
+(v0.10: one of the three participants, on an M6.)
 
 The virtual hands were a median 5.6, 9.4 and 8.2 cm from where the participants' own
 movements should have taken them, which is 2 to 3.5 cm of real movement, as in the
@@ -632,17 +676,21 @@ task did not have, so they are optional and recorded in `meta.aids`. Turn them
 off for sessions where gaze is the measure of interest, or treat them as a
 factor.
 
-## Known limitations (v0.9)
+## Known limitations (v0.10)
 
-* Drawing and tracking have been timed on one computer with a graphics processor
-  (a MacBook Pro, in Chrome). In Safari only the drawing, the calibration and the basic
+* Drawing and tracking have been timed on one kind of graphics processor only (an
+  Apple M6, in Chrome). In Safari only the drawing, the calibration and the basic
   tracker have been tried, in its engine without a graphics processor; how fast it is
   there, and whether the finger network runs, is not known. `room=plain` is there if
   your computer cannot keep up.
 * Room furniture is scenery: it cannot be grasped or moved, and you cannot
   walk to it (the body moves along the counter only).
-* The view through both windows is a flat picture, so it does not shift
-  correctly when you lean.
+* The stored light is that of the room with its doors shut. The cupboard door, the
+  fridge door and the drawer keep the light they had when they move, and throw no
+  shadow. (Their insides were worked out standing open.)
+* The garden is a photograph infinitely far away. It does not shift behind the window
+  when you lean, as near branches would.
+* Moving things do not send light back: a red lid does not tint the worktop beside it.
 * Physics is light. Objects settle onto the highest support under their
   footprint, but nothing collides while it is held, and an object set down on
   top of a non-support object (a spoon) interpenetrates it.
@@ -663,8 +711,7 @@ factor.
   the bottom of the picture; calibration says so and suggests tilting the screen
   back.
 * The landmark network adds about 39 MB to the first load of a webcam session.
-* The headset path (direct joint poses onto the hand mesh) is untested on a
-  device.
+* The headset path is untested on a device.
 * WebXR has no standard eye gaze, so headset sessions use the head ray. Eye gaze
   in a headset needs a vendor bridge, or an external tracker streaming into the
   socket source.
@@ -679,7 +726,8 @@ factor.
   hidden behind another object), so a seed gives a different arrangement than
   in earlier versions. Each log records its own layout. v0.7 moved the floor
   plant and stools into the room and added the furniture; task objects and
-  counter distractors for a seed are where they were in v0.6.
+  counter distractors for a seed are where they were in v0.6. v0.10 lays fruit on its
+  side, turned, or moved by up to 2 cm, where it needs the room.
 
 ## References
 

@@ -1,5 +1,5 @@
 // The room around the kitchen: is it closed in every direction, is each thing where a look in its direction should
-// find it, and does sunlight come in through the windows only. Run at ?input=mouse (room=full, the default).
+// find it, does sunlight come in through the windows only, and does the gaze picture label what one sees. Run at ?input=mouse (room=full, the default).
 (async () => {
   const S = window.__sandwich, THREE = await import('three');
   const out = {}, check = (name, ok, info) => { out[name] = { ok: !!ok, ...(info !== undefined ? { info } : {}) }; };
@@ -37,16 +37,22 @@
     ['the ceiling', V(-0.5, 2.6, 1.5), ['ceiling']],
   ]) { const [ok, a] = look(to, names); check('looking round finds ' + what, ok, a); }
 
-  // 3. sunlight: only through the windows
-  let sun, beam; S.scene.traverse(o => { if (o.isDirectionalLight) sun = o; if (o.isSpotLight && o.decay === 0) beam = o; });
-  const toSun = sun.position.clone().sub(sun.target.position).normalize();
-  const shaded = p => { rc.set(p, toSun); rc.far = 30; return rc.intersectObjects(meshes, false).some(h => h.object.castShadow); };
+  // 3. light: the sun comes in through the windows only, and the light worked out beforehand is there and makes sense
+  const { LIGHT } = await import(new URL('src/scene/light.js', location.href).href), toSun = LIGHT.hSunDir.value.clone();
+  const solid = meshes.filter(o => o.name !== 'garden' && !o.name.startsWith('glass') && !o.userData.target && ![o.material].flat().some(m => m.transparent || m.transmission > 0) && o.layers.test(S.camera.layers));
+  const shaded = p => { rc.set(p, toSun); rc.far = 30; return rc.intersectObjects(solid, false).length > 0; };
   const dark = [['the floor by the dresser', V(-1.6, 0.02, 2.0)], ['the hall floor', V(0, 0.02, 4.4)], ['the left wall', V(-2.7, 1.5, 1.5)], ['the rear wall above the door', V(0.2, 2.3, 2.98)]].filter(([, p]) => !shaded(p)).map(([n]) => n);
   check('no sunlight where a wall or the ceiling is in the way', dark.length === 0, dark);
-  check('sunlight reaches the breakfast table through the side window', !shaded(V(1.35, 0.83, 2.0)));
-  check('a beam along the sun lights that window only, with its shadows drawn once', beam && beam.castShadow && beam.shadow.autoUpdate === false && beam.angle < 0.25, beam && [+beam.angle.toFixed(2), beam.shadow.autoUpdate]);
-  const fitted = (() => { const c = sun.shadow.camera, inv = c.matrixWorldInverse; return [V(-2.72, 0, -0.62), V(1.72, 0, 3), V(-0.7, 0, 5.2), V(1.72, 2.6, -0.62)].every(p => { const q = p.clone().applyMatrix4(inv); return q.x >= c.left && q.x <= c.right && q.y >= c.bottom && q.y <= c.top && -q.z >= c.near && -q.z <= c.far; }); })();
-  check('the sun\'s shadow covers the whole room and the hall', fitted);
+  let sunny = 0; for (let x = -0.4; x <= 0.8; x += 0.05) for (let z = -0.5; z <= 0; z += 0.05) sunny += !shaded(V(x, 0.95, z)); check('sunlight reaches the worktop through the window over the sink', sunny > 8, sunny);
+  // six directions in the air over the middle of the worktop: upward is brightest, and there is light from everywhere
+  const { probes: P } = S.kitchen.house.T, [nx, ny, nz] = P.n, A = LIGHT.hVolA.value.image.data, at = (p, c) => p.map((v, i) => Math.round((v - P.lo[i]) / (P.hi[i] - P.lo[i]) * (P.n[i] - 1))).reverse().reduce((s, v, i) => s * [nz, ny, nx][i] + v, 0), six = [0, 1, 2, 3, 4, 5].map(f => THREE.DataUtils.fromHalfFloat(A[(f * nx * ny * nz + at([0, 1.1, -0.2])) * 4 + 1]));
+  check('light from all six sides in the air over the worktop', six.every(v => v > 0.02 && v < 20), six.map(v => +v.toFixed(2)));
+  check('the sun, both windows and the shelf lamp are lit', LIGHT.hLamp.value.every(v => v.length() > 0.05), LIGHT.hLamp.value.map(v => +v.length().toFixed(2)));
+
+  // 4. the picture that says which thing is seen where, for the gaze data: from where the participant stands, with a hand over the plate
+  const { AOIBuffer } = await import(new URL('src/gaze/aoibuffer.js', location.href).href), ids = new AOIBuffer(S.renderer, S.scene, S.camera, S.world); S.body.applyToCamera(S.camera); S.camera.updateMatrixWorld(true);
+  const share = ids.capture(), part = k => +(100 * (share[k]?.[0] || 0)).toFixed(1), least = { counter: 20, backsplash: 20, cabinet: 5, plate: 1.4, sink: 1, towel: 0.5, knife: 0.05 };
+  check('the labelled picture shows the worktop and what is on it (% of the picture)', Object.entries(least).every(([k, v]) => part(k) >= v), Object.fromEntries(Object.keys(least).map(k => [k, part(k)])));
 
   return JSON.stringify({ pass: Object.values(out).every(o => o.ok), out, errors: window.__errors || null });
 })()

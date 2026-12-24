@@ -20,7 +20,7 @@
 // hand turns what it holds or unscrews a lid, and turning it over flips a slice.
 import * as THREE from 'three';
 import { OneEuro, clamp } from '../util/util.js';
-import { K } from '../scene/kitchen.js';
+import { K } from '../scene/house.js';
 import { Follower, GRIP, STEER, onPicture } from './present.js';
 import { Grasp, GRASP_ZERO } from './grasp.js';
 import { FRONT_CAMERA, GAIN, apply, times, turned, handAxes, hoverFrame, wipeFrame, extents, gains, levelling } from './counterframe.js';

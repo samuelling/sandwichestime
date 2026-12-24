@@ -1,26 +1,18 @@
 #!/usr/bin/env python3
-"""Build the room kit: the modelled (not scanned) parts of the kitchen beyond the counter wall.
-
-    pip install bpy                      # Blender as a Python module (or run inside Blender: blender -b -P this_file)
-    python3 tools/blender/build_room_kit.py
-    sh tools/compress_models.sh          # meshopt, as for the scanned models
-
-Writes assets/models/room_kit/room_kit.gltf (+ .bin): one node per part, placed by src/scene/room.js. Materials are
-plain named colours; room.js swaps them for the app's own materials by name (so paint, brass and oak match the kitchen).
+"""The room beyond the counter wall: door and linings, windows, cornice, skirting, radiator, dresser, blinds, cloth. Used by build_house.py.
 
 Parts are authored in the app's coordinates (metres, Y up). Each part's origin and facing is noted where it is built;
-"front" is +z. Room-sized parts (cornice, skirting) are in room coordinates and must match K in src/scene/kitchen.js
-and R in src/scene/room.js.
+"front" is +z. Where they go is in build_house.py (KIT). Room-sized parts (cornice, skirting) are in room coordinates and must
+match K in counter_wall.py and in src/scene/house.js. The materials here are only names; house_mats.py has what they look like.
 """
 import bpy, bmesh, math, os, sys, random
 from mathutils import Vector, Matrix
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kit_lib import *      # noqa: F401,F403
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'assets', 'models', 'room_kit')
 random.seed(7)
 
-# ---- the room (keep in step with src/scene/kitchen.js K and src/scene/room.js R) ----
+# ---- the room (in step with K in counter_wall.py) ----
 ROOM = dict(x0=-2.72, x1=1.72, z0=-0.62, z1=3.0, ceil=2.6)
 COUNTER_END_Z = 0.0          # the right wall is clear from here back
 FRIDGE_FRONT_Z = 0.08        # the left wall is clear from here back
@@ -31,7 +23,7 @@ WIN_BACK = dict(w=0.74, h=0.9)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
-# ---- materials (names are the contract with room.js) ----
+# ---- materials (names only) ----
 PAINT = material('paint_white', (0.90, 0.88, 0.84), 0.45)
 SAGE = material('paint_sage', (0.115, 0.16, 0.105), 0.42)
 OAK = material('oak', (0.52, 0.38, 0.24), 0.5)
@@ -376,19 +368,10 @@ def build_fittings():
     P.add(tb_lathe([(0.112, 0.024)] + [(0.112 * math.cos(math.radians(a)), 0.024 + 0.07 * math.sin(math.radians(a))) for a in range(10, 91, 10)], (0, 0, 0), (0, -1, 0), 40), OPAL)
 
 
-build_door_leaf(); build_door_frame(); build_trim()
-build_window('window_side', WIN_SIDE['w'], WIN_SIDE['h'], 3); build_window('window_back', WIN_BACK['w'], WIN_BACK['h'], 2, apron=False)      # it sits in the tiled splashback
-build_blind('blind_side', WIN_SIDE['w'] + 0.06, 0.16); build_blind('blind_back', WIN_BACK['w'] + 0.06, 0.05)
-build_radiator(); build_peg_rail(); build_runner(); build_dresser(); build_dresser_ware(); build_fittings()
-
-tris = 0
-for p in parts:
-    ob = p.finish(); n = sum(len(f.vertices) - 2 for f in ob.data.polygons); tris += n
-    print(f'{p.name:18s} {n:7d} triangles  {len(ob.data.materials)} materials')
-print(f'total {tris} triangles')
-os.makedirs(OUT, exist_ok=True)
-for f in os.listdir(OUT): os.remove(os.path.join(OUT, f))
-bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'room_kit.gltf'), export_format='GLTF_SEPARATE', export_apply=True, export_yup=True,
-                          export_normals=True, export_texcoords=True, export_materials='EXPORT', export_cameras=False, export_lights=False, export_animations=False)
-if '--blend' in sys.argv: bpy.ops.wm.save_as_mainfile(filepath='/tmp/room_kit.blend')
-print('wrote', OUT)
+def build_all():
+    """All parts, as unfinished kit_lib.Parts (build_house.py places them itself)."""
+    build_door_leaf(); build_door_frame(); build_trim()
+    build_window('window_side', WIN_SIDE['w'], WIN_SIDE['h'], 3); build_window('window_back', WIN_BACK['w'], WIN_BACK['h'], 2, apron=False)      # it sits in the tiled splashback
+    build_blind('blind_side', WIN_SIDE['w'] + 0.06, 0.16); build_blind('blind_back', WIN_BACK['w'] + 0.06, 0.05)
+    build_radiator(); build_peg_rail(); build_runner(); build_dresser(); build_dresser_ware(); build_fittings()
+    return parts

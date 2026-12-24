@@ -362,7 +362,7 @@ export class Manipulator {
         }
       }
     }
-    knife.updateGlob(this.world.M);
+    knife.updateGlob();
   }
 
   sliceCovered(s) { for (const o of this.world.entities.values()) if (o.kind === 'slice' && o !== s && o.restingOn === s.id) return true; return false; }
@@ -383,7 +383,7 @@ export class Manipulator {
 
   ringBell(bell, hand) {
     ding();
-    const p = bell.parts.plunger; p.position.y = 0.055; setTimeout(() => (p.position.y = 0.06), 120);
+    bell.press();
     this.emit('bell', { hand: hand.side, obj: bell.id, t: this.t });
   }
 

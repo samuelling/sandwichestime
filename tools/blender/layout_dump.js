@@ -1,0 +1,5 @@
+// Where everything stands, for tools/blender/render_house.py --layout: paste into the page's console and save what it prints.
+(() => { const S = window.__sandwich, out = { ents: {}, parts: [], camera: { m: null, fov: S.camera.fov, aspect: S.camera.aspect } }; S.camera.updateMatrixWorld(true); out.camera.m = S.camera.matrixWorld.elements.slice(); S.scene.updateMatrixWorld(true);
+  const vis = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; }, had = new Set();
+  for (const e of S.world.entities.values()) if (e.root.parent) { out.ents[e.id] = { kind: e.kind, role: e.role, m: e.root.matrixWorld.elements.slice(), v: vis(e.root), turn: e.lies ? e.root.children[0].quaternion.toArray() : null }; e.root.traverse(o => { if (o.isMesh && /^[a-z_]+:[a-z0-9_]+\//.test(o.name) && vis(o)) { const name = o.name.split('/')[0], m = o.matrixWorld.elements.slice(), k = name + m.map(x => x.toFixed(4)).join(); if (!had.has(k)) { had.add(k); out.parts.push({ name, ent: e.id, m }); } } }); }
+  return JSON.stringify(out); })();

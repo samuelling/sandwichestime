@@ -16,7 +16,7 @@ export class Autopilot {
     this.q = []; this.cur = null; this.t = 0; this.done = false;
     this.gazeP = new THREE.Vector3(0, 0.95, -0.3); this.gazeQ = []; // scheduled glances
     this.rest = [new THREE.Vector3(body.x - 0.22, 1.02, 0.2), new THREE.Vector3(body.x + 0.22, 1.02, 0.2)];
-    hands.forEach((h, i) => { h.tracked = true; h.poseSynthetic(this.rest[i].clone(), palmDownQuat(0), 0.1); });
+    hands.forEach((h, i) => { h.tracked = true; h.poseSynthetic(this.rest[i].clone(), palmDownQuat(0, h.side), 0.1); });
     this.speed = 1.0;
     this.plan();
   }
@@ -132,7 +132,7 @@ export class Autopilot {
     } else if (!this.q.length) this.done = true;
     this.hands.forEach((h, i) => {
       const want = h.holding || h.pinch ? 1 : 0.12; h.closure += (want - h.closure) * (1 - Math.exp(-dt * 16));
-      h.poseSynthetic(h.grip.clone(), palmDownQuat(this.body.yaw), h.closure); h.track(dt);
+      h.poseSynthetic(h.grip.clone(), palmDownQuat(this.body.yaw, h.side), h.closure); h.track(dt);
     });
     this.updateGaze(dt);
   }

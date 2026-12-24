@@ -7,7 +7,7 @@
 //   lid on a jar -> the hand stays on the lid while it is unscrewed
 import * as THREE from 'three';
 import { isDescendant } from '../core/world.js';
-import { K } from '../scene/kitchen.js';
+import { K } from '../scene/house.js';
 
 const _ray = new THREE.Raycaster(), _plane = new THREE.Plane(), _v = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _down = new THREE.Vector3(0, -1, 0), _w = new THREE.Vector3(), _w2 = new THREE.Vector3();
 

@@ -26,7 +26,7 @@ export class TouchInput {
     camera.updateMatrixWorld();
     this.ndc = this.targets.map(t => { const n = t.clone().project(camera); return new THREE.Vector2(n.x, n.y); });   // each hand starts out pointing at its resting spot
     this.ptr = null; this.pending = null; this.screen = [0.5, 0.5];
-    hands.forEach((h, i) => { h.tracked = true; h.poseSynthetic(this.targets[i], palmDownQuat(0), 0.1); });
+    hands.forEach((h, i) => { h.tracked = true; h.poseSynthetic(this.targets[i], palmDownQuat(0, h.side), 0.1); });
     canvas.style.touchAction = 'none';
     const rel = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, r.width, r.height]; };
     canvas.addEventListener('pointerdown', e => {
@@ -97,7 +97,7 @@ export class TouchInput {
       this.smooth[k].lerp(this.targets[k], 1 - Math.exp(-dt * 16));
       const want = hh.holding || hh.pinch ? 1 : 0.12;
       this.closure[k] += (want - this.closure[k]) * (1 - Math.exp(-dt * 16));
-      hh.poseSynthetic(this.smooth[k], palmDownQuat(this.body.yaw), this.closure[k]);
+      hh.poseSynthetic(this.smooth[k], palmDownQuat(this.body.yaw, hh.side), this.closure[k]);
       hh.track(dt);
     });
     // button states

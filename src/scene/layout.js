@@ -5,13 +5,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { Entity } from '../core/world.js';
 import { rng } from '../util/util.js';
-import { K } from './kitchen.js';
-import { ASSET_BASE } from './materials.js';
+import { K } from './house.js';
+import { lite } from './surfaces.js';
 import { makeBreadBag, makeJar, makeKnife, makePlate, makeTowel, makeBell, makeCutlery } from './props.js';
 
-// geometry always comes from assets/; in 'lite' detail the textures are redirected to assets/lite/
+// geometry always comes from assets/; the light set has its own textures
 const manager = new THREE.LoadingManager();
-manager.setURLModifier(url => (ASSET_BASE !== 'assets/' && /\.(jpe?g|png)$/i.test(url) ? url.replace('assets/models/', ASSET_BASE + 'models/') : url));
+manager.setURLModifier(url => (lite && /\.(jpe?g|png)$/i.test(url) ? url.replace('assets/models/', 'assets/lite/models/') : url));
 const gltf = new GLTFLoader(manager); gltf.setMeshoptDecoder(MeshoptDecoder);   // geometry is meshopt-compressed (tools/compress_models.sh)
 export const modelManager = manager;
 const cache = new Map();
@@ -19,9 +19,6 @@ export async function loadModel(manifest, id) {
   if (!cache.has(id)) cache.set(id, gltf.loadAsync('assets/' + manifest.models[id].file).then(g => g.scene));
   return cache.get(id);
 }
-
-// a glTF that is not in the manifest (the Blender-built room kit)
-export async function loadPath(url) { if (!cache.has(url)) cache.set(url, gltf.loadAsync(url).then(g => g.scene)); return cache.get(url); }
 
 // Distractor catalogue: model id (+ optional sub-node), where it naturally lives.
 const D = [
@@ -48,6 +45,8 @@ const D = [
   { m: 'wine_bottles_01', node: 'wine_bottles_01_champagne', zone: 'fridge0', tag: 'fridge' }, { m: 'lemon', zone: 'fridge1', tag: 'fridge' },
   { m: 'food_lime_01', zone: 'fridge2', tag: 'fridge' }, { m: 'food_kiwi_01', zone: 'fridge2', tag: 'fridge' },
 ];
+// Fruit was scanned standing on end. Left alone it lies down; these are the sides it comes to lie on (from each scan's shape and middle).
+const DOWN = { lemon: [0.97, 0.07, -0.23], food_avocado_01: [0.98, 0.14, -0.12], food_kiwi_01: [0.80, 0.05, 0.60], food_lime_01: [-0.67, -0.02, -0.74], food_lychee_01: [0.77, -0.16, 0.62], sweet_potato: [0.49, -0.13, 0.86], food_ginger_01: [0.14, -0.03, 0.99] };
 const SPARSE = new Set(['food_apple_01', 'bananas', 'croissant', 'hamburger_buns', 'wooden_cutting_board', 'jug_01', 'vintage_electric_kettle', 'multi_cleaner_bottle', 'ceramic_vase_01', 'potted_plant_04']);
 
 function regions(kitchen) {
@@ -101,13 +100,21 @@ function bboxFootprint(obj) {
   return Array.from({ length: n }, (_, i) => { const t = -len / 2 + r + (len - 2 * r) * (i / Math.max(1, n - 1)); return along ? [cx + t, cz, r] : [cx, cz + t, r]; });
 }
 
+// Lay a scan on its side, its long axis along x; and the footprint it has then.
+function layDown(obj, down) {
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...down).normalize(), new THREE.Vector3(0, -1, 0)), long = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+  obj.position.set(0, 0, 0); obj.quaternion.premultiply(q).premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(long.z, long.x))); obj.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(obj, true); obj.position.set(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2);      // (true: from the points themselves; the turned box of the upright fruit is larger, and the fruit would float)
+}
+function lyingFootprint(obj) { const s = new THREE.Box3().setFromObject(obj, true).getSize(new THREE.Vector3()), t = Math.max(0, (s.x - s.z) / 2); return [[-t, 0, s.z / 2], [0, 0, s.z / 2], [t, 0, s.z / 2]]; }
+
 export async function buildLayout(world, kitchen, M, manifest, cfg) {
   const r = rng(cfg.seed * 7919 + (cfg.layout === 'stored' ? 101 : 0));
   const R = regions(kitchen);
   // regions on the same physical surface share one collision list
   const surf = {}, taken = {};
   for (const k in R) { const key = `${R[k].y.toFixed(3)}|${R[k].parent || ''}|${k.startsWith('fridge') ? k : ''}`; taken[k] = surf[key] || (surf[key] = []); }
-  const placements = [];
+  const placements = [], at = new Map();      // (at: what stands where)
   const scene = world.scene;
   const place = (ent, regionName, p) => {
     const reg = R[regionName];
@@ -117,6 +124,7 @@ export async function buildLayout(world, kitchen, M, manifest, cfg) {
     ent.restingOn = reg.parent === 'drawer' ? 'drawer' : regionName === 'work' ? 'counter' : regionName.replace(/\d$/, '');
     if (reg.parent === 'drawer') kitchen.drawer.root.attach(ent.root);
     placements.push({ id: ent.id, kind: ent.kind, role: ent.role, region: regionName, pos: ent.root.getWorldPosition(new THREE.Vector3()).toArray().map(v => +v.toFixed(4)), yaw: +p.yaw.toFixed(4) });
+    at.set(ent, { x: p.x, z: p.z, yaw: p.yaw, reg, on: taken[regionName], note: placements[placements.length - 1] });
   };
   const fixed = (ent, region, x, z, yaw = 0) => { const fp = ent.footprint || [[0, 0, 0.05]]; taken[region].push(...footprintCircles(fp, x, z, yaw)); place(ent, region, { x, z, yaw }); };
   const packed = (ent, region, opts) => {
@@ -125,13 +133,12 @@ export async function buildLayout(world, kitchen, M, manifest, cfg) {
     place(ent, region, p); return true;
   };
 
-  const decor = loadModel(manifest, 'wall_clock');   // start this download now
   // ---- task objects ----
   const plate = makePlate(M), bag = makeBreadBag(M, world), pb = makeJar(M, world, 'pb'), jelly = makeJar(M, world, 'jelly');
   const knife = makeKnife(M), towel = makeTowel(M), bell = makeBell(M);
   world.addSupport(plate.supportMesh, plate); world.addSupport(towel.supportMesh, towel);
   // slices are supports too (for sandwich closing)
-  for (const s of bag.state.slices) world.addSupport(s.root.children[0], s);
+  for (const s of bag.state.slices) world.addSupport(s.supportMesh, s);
 
   fixed(bell, 'counter', 0.6, -0.12, -0.3);
   if (cfg.layout === 'stored') {
@@ -168,23 +175,35 @@ export async function buildLayout(world, kitchen, M, manifest, cfg) {
       const b = new THREE.Box3().setFromObject(obj);
       const wrap = new THREE.Group(); wrap.add(obj);
       obj.position.set(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2);
-      obj.traverse(o => { if (o.isMesh) { o.material.envMapIntensity = 1.0; } });
+      obj.traverse(o => { if (o.isMesh) { o.material.envMapIntensity = 1.0; if (d.m === 'lemon') { o.material.roughnessMap = null; o.material.roughness = 0.42; } } });      // (the lemon's scan calls it as smooth as a mirror)
       counts[d.m] = (counts[d.m] || 0) + 1;
       const id = d.node ? d.node : (counts[d.m] > 1 ? `${d.m}_${counts[d.m]}` : d.m);
       if (d.scale) wrap.scale.setScalar(d.scale);
       if (d.fit) { const sz = b.getSize(new THREE.Vector3()); wrap.scale.setScalar(d.fit / Math.max(sz.x, sz.y, sz.z)); }
       const ent = new Entity(id, wrap, { kind: d.m, role: 'distractor', aoi: id, footprint: bboxFootprint(wrap) });
       ent.restOffset = 0;
+      if (DOWN[d.m]) { layDown(obj, DOWN[d.m]); ent.lies = lyingFootprint(wrap); }
       if (!packed(ent, d.zone) && !packed(ent, 'counterBack') && !packed(ent, 'counter')) { placements.push({ id, kind: d.m, role: 'distractor', region: 'unplaced' }); }
     }
   }
-  // decor that is always present
-  await decor;
-  const clock = (await loadModel(manifest, 'wall_clock')).clone(true);
-  const clockEnt = new Entity('wall_clock', clock, { kind: 'wall_clock', role: 'distractor', grabbable: false, settle: 'none' });
-  clock.position.set(0.08, 2.22, K.counterBack + 0.002); world.add(clockEnt, scene);
+  // What lies is longer than the place that was found for it (that is for the fruit as scanned, so that a seed still puts everything
+  // where it always did). So it turns, or moves by a centimetre or two, to where it has room.
+  for (let round = 0; round < 2; round++) for (const [e, s] of at) {
+    if (!e.lies) continue; const near = [], g = s.reg; for (const [o, t] of at) if (o !== e && t.on === s.on) near.push(...footprintCircles(o.lies || o.footprint || [[0, 0, 0.05]], t.x, t.z, t.yaw));
+    let best = null;
+    for (const d of [0, 0.01, 0.02]) for (let a = 0; a < (d ? 8 : 1); a++) for (let k = 0; k < 16; k++) {
+      const x = s.x + d * Math.cos(a * Math.PI / 4), z = s.z + d * Math.sin(a * Math.PI / 4), yaw = s.yaw + k * Math.PI / 16; let room = 0.01;
+      for (const [cx, cz, cr] of footprintCircles(e.lies, x, z, yaw)) { room = Math.min(room, cx - 0.7 * cr - g.x0, g.x1 - cx - 0.7 * cr, cz - 0.7 * cr - g.z0, g.z1 - cz - 0.7 * cr); for (const [tx, tz, tr] of near) room = Math.min(room, Math.hypot(cx - tx, cz - tz) - cr - tr); }
+      const score = room - 0.2 * d - 1e-5 * k; if (!best || score > best.score) best = { x, z, yaw, score };
+    }
+    s.x = best.x; s.z = best.z; s.yaw = best.yaw; e.root.position.x = s.x; e.root.position.z = s.z; e.root.rotation.set(0, s.yaw, 0); e.footprint = e.lies;
+    s.note.pos = e.root.getWorldPosition(new THREE.Vector3()).toArray().map(v => +v.toFixed(4)); s.note.yaw = +s.yaw.toFixed(4); s.note.room = +best.score.toFixed(4);
+  }
+
+  // the clock hangs there already (house.js); for the log it is one of the things that only look on
+  const clock = new THREE.Group(); clock.position.set(0.08, 2.22, K.counterBack + 0.002); scene.add(clock); clock.updateMatrixWorld(); for (const p of kitchen.house.picks) if (p.name.startsWith('wall_clock')) clock.attach(p);
+  world.add(new Entity('wall_clock', clock, { kind: 'wall_clock', role: 'distractor', grabbable: false, settle: 'none', castShadow: false }), scene);
   placements.push({ id: 'wall_clock', kind: 'wall_clock', role: 'distractor', region: 'wall', pos: clock.position.toArray(), yaw: 0 });
-  // (the floor plant, stool and the rest of the room's furniture are placed by room.js)
 
   // record homes
   for (const e of world.entities.values()) { if (e.root.parent) { e.home = e.root.getWorldPosition(new THREE.Vector3()); } }

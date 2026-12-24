@@ -193,7 +193,7 @@ async def touch(a):
             def __setitem__(self, k, v): print('  ok ' if v else '  XX ', k, flush=True); super().__setitem__(k, v)
         types = lambda: ev("return S.logger.events.map(e => e.type);")
         out = Out()
-        out['phone picks touch controls'] = await ev("return S.cfg.input === 'touch' && S.logger.meta.detail === 'standard' && !!document.getElementById('touchbar');")
+        out['phone picks touch controls'] = await ev("return S.cfg.input === 'touch' && S.logger.meta.detail === 'lite' && !!document.getElementById('touchbar');")
         await tap(await px("pos(T.bag.clip)"))
         out['tap grabs the clip, bag opens'] = await ev("return h.holding?.id === 'bread_clip' && T.bag.state.open;")
         await tap(await px("new V3(0.42, 0.91, -0.08)"))
