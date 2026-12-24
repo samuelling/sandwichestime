@@ -190,13 +190,17 @@ export class View {
     for (let k = 0; this.ext && this.asked.length && k < 200; k++) { await new Promise(ok => setTimeout(ok, 4)); T.push(...this.read()); }
     const s = T.slice(2).sort((a, b) => a - b); return s.length ? s[s.length >> 2] : null;
   }
-  // As many pixels as can be drawn in `budget` ms, at most `top` per CSS pixel. Behind the loading screen.
+  // As many pixels as can be drawn in `budget` ms, at most `top` per CSS pixel. Behind the loading screen, where picture follows
+  // picture; later there are pauses, in which a graphics processor slows its clock, and the same picture takes up to twice as long.
   async tune(budget) {
-    this.budget = budget; const low = Math.min(this.top, PIXELS_LOW), tries = []; let p = this.top; this.size(p); this.render(false); this.r.getContext().finish(); const t = performance.now(); this.render(false); const px = new Uint8Array(4); this.r.getContext().readPixels(0, 0, 1, 1, this.r.getContext().RGBA, this.r.getContext().UNSIGNED_BYTE, px); const once = performance.now() - t;
+    this.budget = budget; budget *= 0.65; const low = Math.min(this.top, PIXELS_LOW), tries = []; let p = this.top; this.size(p); this.render(false); this.r.getContext().finish(); const t = performance.now(); this.render(false); const px = new Uint8Array(4); this.r.getContext().readPixels(0, 0, 1, 1, this.r.getContext().RGBA, this.r.getContext().UNSIGNED_BYTE, px); const once = performance.now() - t;
     if (once > 600) { this.size(low); return { pixelRatio: +low.toFixed(2), software: true, once: Math.round(once) }; }      // no graphics processor at all
     for (let k = 0; k < 5; k++) { const ms = await this.time(k ? 9 : 12); if (ms === null) break; this.ms = ms; tries.push([+p.toFixed(2), +ms.toFixed(1)]); if (ms <= 1.12 * budget || p <= low) break; p = Math.max(low, p * Math.min(0.95, Math.sqrt(budget / ms))); this.size(p); }
     return { pixelRatio: +p.toFixed(2), gpu_ms: this.ms && +this.ms.toFixed(1), tries };
   }
+  // Is it time for a picture? With `share` set, the kitchen takes at most that part of the time: if a picture takes long, because
+  // other programs use the graphics processor too, there are fewer of them, and the networks that follow the hands get the rest.
+  due(now) { if (this.share && this.ms && now - (this.at || 0) < Math.min(50, this.ms / this.share) - 4) return false; this.at = now; return true; }
   // While it runs: one step down when it has taken much longer than it should for three seconds, one step back up when there has been room for ten
   watch(now) {
     this.T.push(...(this.ext ? this.read() : [])); if (now - (this.t0 ??= now) < 1000) return null; this.t0 = now; if (this.T.length < 5 || !this.budget) { this.T.length = 0; return null; }

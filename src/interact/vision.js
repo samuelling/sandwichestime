@@ -36,7 +36,7 @@ export class Vision {
     this.info = null; if (worker && typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && typeof createImageBitmap === 'function') { try { this.info = { ...(await this.startWorker(opts, onNote)), where: 'worker' }; } catch (e) { console.warn('vision worker not used:', e); this.worker?.terminate(); this.helper?.terminate(); this.worker = this.helper = null; } }
     if (!this.info) { this.P = new Pipeline(); this.info = { ...(await this.P.init({ ...opts, onNote })), where: 'page' }; }
     this.delegate = this.info.delegate; this.ready = true; this.listen();
-    return { width: s.width, height: s.height, frameRate: s.frameRate, label: this.label, delegate: this.delegate, points: this.info.points, points_ms: this.info.ms, points_why: this.info.why || null, where: this.info.where };
+    return { width: s.width, height: s.height, frameRate: s.frameRate, label: this.label, delegate: this.delegate, points: this.info.points, points_ms: this.info.ms, points_why: this.info.why || null, points_direct: this.info.direct, finder_ms: this.info.finder, where: this.info.where };
   }
   startWorker(opts, onNote) {
     return new Promise((ok, no) => {

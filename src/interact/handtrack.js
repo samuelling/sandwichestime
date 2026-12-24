@@ -9,7 +9,7 @@
 import { HandFit, rayRotation } from './handfit.js';
 
 export const NET = 256;                         // the landmark network's crop, px
-const MEAN = [123.675, 116.28, 103.53], STD = [58.395, 57.12, 57.375];
+export const MEAN = [123.675, 116.28, 103.53], STD = [58.395, 57.12, 57.375];
 // Where RTMPose puts its landmarks relative to MediaPipe's, in each joint's own axes (thumb side, along the bone, out of
 // the back), mm. Solved from both networks' output on the same real hands seen by eight cameras (DexYCB, four people).
 const RT_OFF = Float64Array.from([-1.1, 2.7, -1.2, -3.9, 2.1, 2.5, 0.5, 1.9, -0.9, 0.8, 2.5, -1.4, 1.4, 5.2, -1.2, 2.4, 7.1, -0.1, 2.7, -0.3, 1.8, 1.8, 1.1, 0.9, 1.4, 4.3, 1.1, -2.0, 9.7, -2.2, -0.1, 1.0, 1.1, -0.8, 2.6, -0.4, -1.0, 5.3, 0.1, -3.9, 8.0, -4.6, -1.9, 2.7, -0.8, -2.4, 2.1, -2.0, -3.4, 6.0, -1.7, -6.2, 4.9, -6.7, -3.8, 3.6, -3.1, -4.8, 2.1, -3.9, -5.2, 4.4, -3.9].map(x => x / 1000));
