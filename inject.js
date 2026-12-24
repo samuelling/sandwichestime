@@ -1,0 +1,13 @@
+// the filmed participant as the webcam, from one packed file, at full speed (after tools/tests/filmed_camera.js)
+window.__filmReady = null; (async (url) => {
+  const FPS = 30, W = 640, H = 360, cv = document.createElement('canvas'), g = cv.getContext('2d'); cv.width = W; cv.height = H;
+  const buf = await (await fetch(url)).arrayBuffer(), n = new DataView(buf).getUint32(0, true), truth = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))); let o = 4 + n; const at = truth.sizes.map(s => { const r = [o, s]; o += s; return r; });
+  const cam = window.__film = { t: 0, a: 0.8, b: 2.0, mode: 'swing', dir: 1, shown: [], truth, log: [], late: 0 }, img = new Map(); const get = k => { if (!img.has(k)) { const e = { bmp: null }; img.set(k, e); createImageBitmap(new Blob([new Uint8Array(buf, ...at[k])], { type: 'image/webp' })).then(b => { e.bmp = b; }); if (img.size > 90) { const f = img.keys().next().value; img.get(f).bmp?.close(); img.delete(f); } } return img.get(k); };
+  let last = performance.now(), drawn = -1; const N = truth.frames.length;
+  const tick = () => { const now = performance.now(), dt = Math.min(0.2, (now - last) / 1000); last = now; cam.t += dt * cam.dir; if (cam.mode === 'swing') { if (cam.t > cam.b) { cam.dir = -1; cam.t = Math.min(cam.t, cam.b); } if (cam.t < cam.a) { cam.dir = 1; cam.t = Math.max(cam.t, cam.a); } } else if (cam.mode === 'loop' && cam.t > cam.b) cam.t = cam.a; else if (cam.mode === 'once' && cam.t > cam.b) { cam.t = cam.b; cam.ended = true; }
+    const k = Math.min(N - 1, Math.max(0, Math.floor(cam.t * FPS))); for (let j = 1; j < 12; j++) get(Math.min(N - 1, k + j * cam.dir < 0 ? 0 : k + j * cam.dir)); const i = get(k); if (k !== drawn) { if (i.bmp) { g.drawImage(i.bmp, 0, 0); drawn = k; cam.shown.push([performance.now() / 1000, k]); if (cam.shown.length > 4000) cam.shown.splice(0, 2000); } else cam.late++; } };
+  setInterval(tick, 6); cam.play = (a, b, mode = 'swing', from = a) => Object.assign(cam, { a, b, mode, t: from, dir: 1, ended: false });
+  const stream = cv.captureStream(30), fake = async c => { cam.log.push(1); while (drawn < 0) await new Promise(r => setTimeout(r, 30)); return stream; };
+  MediaDevices.prototype.getUserMedia = fake; navigator.mediaDevices.getUserMedia = fake; MediaDevices.prototype.enumerateDevices = async () => [{ kind: 'videoinput', deviceId: 'film', label: 'filmed participant', groupId: 'x' }];
+  window.__filmReady = { ok: navigator.mediaDevices.getUserMedia === fake && MediaDevices.prototype.getUserMedia === fake, frames: N, started: !!window.__sandwich };
+})('https://raw.githubusercontent.com/samuelling/sandwichestime/film-test/calfront_00.bin').catch(e => { window.__filmReady = { err: String(e) }; });
