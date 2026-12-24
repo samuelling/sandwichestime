@@ -58,7 +58,7 @@ export class Vision {
   poll() { if (!this.ready || this.video.readyState < 2 || now() - (this.heard ?? -1e9) < 400) return; const c = this.video.currentTime; if (c !== this._c) { this._c = c; this.offer(this.shown = now() / 1000 - UNSTAMPED); } }
   offer(t) { this.next = t; this.pump(); }
   async pump() {      // the newest frame, whenever the pipeline is free
-    if (this.busy || this.next == null || this.video.readyState < 2) return; const t = this.next, v = this.video, w = v.videoWidth, h = v.videoHeight; this.next = null; if (!w || (this.last !== null && t <= this.last)) return; this.last = t; this.busy = true;
+    if (this.busy || this.paused || this.next == null || this.video.readyState < 2) return; const t = this.next, v = this.video, w = v.videoWidth, h = v.videoHeight; this.next = null; if (!w || (this.last !== null && t <= this.last)) return; this.last = t; this.busy = true;
     try {
       if (this.worker) { const img = await createImageBitmap(v); this.worker.postMessage({ type: 'frame', img, w, h, t }, [img]); return; }
       this.take(await this.P.frame(v, w, h, t));

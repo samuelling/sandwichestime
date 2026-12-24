@@ -20,30 +20,35 @@ export class AOIBuffer {
     if (!m) { m = new THREE.MeshBasicMaterial({ color: new THREE.Color((i & 255) / 255, ((i >> 8) & 255) / 255, 0) }); m.toneMapped = false; this.matCache.set(i, m); }
     return m;
   }
-  capture() {
-    const { renderer, scene, camera, w, h } = this;
-    const prevRT = renderer.getRenderTarget(), prevXR = renderer.xr.enabled;
-    renderer.xr.enabled = false;
-    // 1) appearance (for saliency)
-    renderer.setRenderTarget(this.rtRgb); renderer.render(scene, camera);
-    renderer.readRenderTargetPixels(this.rtRgb, 0, 0, w, h, this.rgbPx);
-    // 2) ID pass: swap materials
-    const swapped = [], hidden = [];
+  // which thing is seen where: every mesh in the flat colour of its label
+  drawLabels() {
+    const { renderer, scene, camera } = this, prevRT = renderer.getRenderTarget(), swapped = [], hidden = [];
     scene.traverse(o => {
-      if (!o.isMesh && !o.isInstancedMesh) return;
-      if (o.userData.isHand || o === undefined) { if (o.visible) { hidden.push(o); o.visible = false; } return; }
+      if ((!o.isMesh && !o.isInstancedMesh) || o.userData.shadowOnly) return;
+      if (o.userData.isHand) { if (o.visible) { hidden.push(o); o.visible = false; } return; }
       const label = this.world.aoiOf(o) || (o.userData.noAOI ? this.parentLabel(o) : null);
       swapped.push([o, o.material]);
       o.material = label ? this.idMat(label) : this.black || (this.black = new THREE.MeshBasicMaterial({ color: 0 }));
     });
     const bg = scene.background, env = scene.environment; scene.background = new THREE.Color(0); scene.environment = null;
-    renderer.setRenderTarget(this.rtId); renderer.render(scene, camera);
-    renderer.readRenderTargetPixels(this.rtId, 0, 0, w, h, this.idPx);
+    renderer.setRenderTarget(this.rtId); renderer.render(scene, camera); renderer.setRenderTarget(prevRT);
     scene.background = bg; scene.environment = env;
     for (const [o, m] of swapped) o.material = m;
     for (const o of hidden) o.visible = true;
-    renderer.setRenderTarget(prevRT); renderer.xr.enabled = prevXR;
-    return this.analyse();
+  }
+  drawScene() { const { renderer, scene, camera } = this, prevRT = renderer.getRenderTarget(); renderer.setRenderTarget(this.rtRgb); renderer.render(scene, camera); renderer.setRenderTarget(prevRT); }
+  // at once: waits until the graphics processor has drawn both (scripted runs)
+  capture() {
+    const { renderer, w, h } = this, prevXR = renderer.xr.enabled; renderer.xr.enabled = false;
+    this.drawScene(); renderer.readRenderTargetPixels(this.rtRgb, 0, 0, w, h, this.rgbPx); this.drawLabels(); renderer.readRenderTargetPixels(this.rtId, 0, 0, w, h, this.idPx);
+    renderer.xr.enabled = prevXR; return this.analyse();
+  }
+  // Right after a picture has been drawn, without holding anything up: the picture itself is made small (`view`, scene/view.js),
+  // and both are read back when they are ready, a frame or two later. null: the last one has not come back yet.
+  async later(view) {
+    if (this.busy) return null; this.busy = true; const { renderer, w, h } = this;
+    try { if (view) view.small(this.rtRgb); else this.drawScene(); this.drawLabels(); await Promise.all([renderer.readRenderTargetPixelsAsync(this.rtRgb, 0, 0, w, h, this.rgbPx), renderer.readRenderTargetPixelsAsync(this.rtId, 0, 0, w, h, this.idPx)]); return this.analyse(); }
+    finally { this.busy = false; }
   }
   parentLabel(o) { let p = o.parent; while (p) { if (p.userData.entity) return p.userData.entity.aoi; p = p.parent; } return null; }
   analyse() {

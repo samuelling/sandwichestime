@@ -1,15 +1,12 @@
 // sandwichestime — bootstrap: renderer, kitchen, layout, inputs, gaze, logging.
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { World } from './core/world.js';
 import { buildMaterials, setMaxAnisotropy, setAssetDetail } from './scene/materials.js';
 import { buildKitchen } from './scene/kitchen.js';
 import { buildRoom } from './scene/room.js';
 import { buildLayout, modelManager } from './scene/layout.js';
+import { Shadows, View } from './scene/view.js';
 import { Hand, HandRig } from './interact/hand.js';
 import { Manipulator } from './interact/manip.js';
 import { MouseInput, Body } from './interact/mouse.js';
@@ -71,9 +68,10 @@ async function start(cfg) {
   const counts = new Map(), tick = m => (url, done, total) => { counts.set(m, [done, total]); let d = 0, t = 0; for (const [a, b] of counts.values()) { d += a; t += b; } loading.progress(d, t); };
   THREE.DefaultLoadingManager.onProgress = tick('default'); modelManager.onProgress = tick('models');
   const slow = setTimeout(() => { const el = loadEl.querySelector('.t'); if (!loadEl.hidden && !loadEl.classList.contains('err')) el.textContent = 'Still loading… (slow connection?)'; }, 25000);
-  const canvas = $('#view');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(+params.get('pr') || (params.get('fast') ? 0.5 : Math.min(devicePixelRatio, 2))); renderer.setSize(innerWidth, innerHeight);
+  // scene/view.js draws the picture, except in a headset and in scripted runs; there it needs no smoothing of its own on the canvas
+  const canvas = $('#view'), viewed = cfg.input !== 'xr' && !params.get('fast') && params.get('view') !== '0', dots = +params.get('pr') || Math.min(devicePixelRatio, 2);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !viewed, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(params.get('fast') && !params.get('pr') ? 0.5 : dots); renderer.setSize(innerWidth, innerHeight);
   renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.xr.enabled = cfg.input === 'xr';
@@ -86,7 +84,7 @@ async function start(cfg) {
   const fitCamera = () => { const a = innerWidth / innerHeight; camera.aspect = a; camera.fov = a >= 1.3 ? 56 : Math.min(98, 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(33)) / a))); camera.updateProjectionMatrix(); };
   fitCamera(); setAssetDetail(cfg.detail);
   const world = new World(scene);
-  window.__sandwich = { get headTracker() { return headTracker; }, world, scene, camera, renderer, cfg };
+  window.__sandwich = { get headTracker() { return headTracker; }, get view() { return view; }, get shadows() { return shadows; }, world, scene, camera, renderer, cfg };
 
   const [manifest, taskDef] = await Promise.all([fetch('assets/manifest.json').then(r => r.json()), fetch('task/sandwich_task.json').then(r => r.json())]);
   const M = buildMaterials(manifest); world.M = M;
@@ -111,7 +109,7 @@ async function start(cfg) {
   const body = new Body(); body.applyToCamera(camera);
 
   let meta = { participant: cfg.participant, session: cfg.session, condition: cfg.condition, layout: cfg.layout, seed: cfg.seed, distractors: cfg.distractors,
-    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.8.2' };
+    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.9.0' };
   const logger = new Logger(meta); meta = logger.meta;      // the logger keeps its own copy: later additions (camera, aids, head, room) must go to that one
   logger.layout = { placements: L.placements, counterY: 0.91, room: room.placements };
   logger.task = taskDef;
@@ -166,23 +164,28 @@ async function start(cfg) {
   });
 
   // ---- rendering ----
-  let composer = null;
-  if (cfg.quality && cfg.input !== 'xr' && !params.get('fast')) {
-    // multisampled HDR target: without it the post-processing chain loses antialiasing
-    const pr = renderer.getPixelRatio();
-    composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth * pr, innerHeight * pr, { type: THREE.HalfFloatType, samples: 4 }));
-    composer.addPass(new RenderPass(scene, camera));
-    const ao = new GTAOPass(scene, camera, innerWidth, innerHeight); ao.blendIntensity = 0.85; ao.updateGtaoMaterial({ radius: 0.12, distanceFallOff: 1, thickness: 1 }); composer.addPass(ao);
-    composer.addPass(new OutputPass());
+  // The picture gets as many pixels as this computer can draw in a fixed share of each 1/60 s. With webcam hands that is less
+  // than half: the rest belongs to the networks that follow them.
+  const shadows = new Shadows(renderer, scene, world); let view = null;
+  const draw = () => { shadows.update(hands.some(h => h.tracked)); if (view) view.render(); else renderer.render(scene, camera); };
+  const plainly = why => { view?.release(); view = null; meta.picture = { ...meta.picture, plain: String(why).slice(0, 200) }; console.warn('drawing the plain way:', why); };
+  if (viewed) {
+    if (vision) vision.paused = true; loadEl.querySelector('.t').textContent = 'Setting up the picture…'; loading.progress(1, 1, 'Trying out the graphics…');
+    try {
+      view = new View(renderer, scene, camera, { corners: cfg.quality, top: dots }); shadows.update(false);
+      meta.picture = params.get('pr') ? { pixelRatio: dots } : await view.tune(cfg.input === 'webcam' ? 7 : 12); if (params.get('pr')) view.render(false);
+      if (!view.works()) plainly('the picture stayed black');
+    } catch (err) { plainly(err.message); }
+    if (vision) vision.paused = false;
   }
-  addEventListener('resize', () => { fitCamera(); renderer.setSize(innerWidth, innerHeight); composer?.setSize(innerWidth, innerHeight); });
+  addEventListener('resize', () => { fitCamera(); if (view) view.size(); else renderer.setSize(innerWidth, innerHeight); });
 
   // ---- HUD ----
   $('#hud').hidden = false;
   const instruction = taskDef.instructions[cfg.condition] || taskDef.instructions.standard;
   $('#instruction').textContent = instruction;
 
-  let tTrial = null, ended = false, lastAOI = -1, lastFrame = -1, fpsN = 0, fpsT = 0, lastBackup = 0;
+  let tTrial = null, ended = false, lastAOI = -1, aoiAt = null, lastFrame = -1, fpsN = 0, fpsT = 0, lastBackup = 0;
   const begin = () => { logger.start(performance.now() / 1000); tTrial = 0; world.clockT = 0; logger.event('trial_start', { t: 0, instruction }); if (headTracker) toast('Turn your head to look around · R recentres · H turns it off', 5000); };
 
   world.bus.on('bell', () => { if (tTrial !== null && tTrial > 3 && !ended) endTrial(); });
@@ -228,13 +231,14 @@ async function start(cfg) {
     gaze.update(tt, renderer.xr.isPresenting);
     if (logger.recording) {
       if (tt - lastFrame >= 1 / 90 - 1e-6) { lastFrame = tt; logger.frame(tt, { camera: cam, body, gaze, hands, joints: cfg.input !== 'mouse' && cfg.input !== 'touch' }); logger.objectPoses(tt, taskEntities); }
-      if (aoiBuf && tt - lastAOI >= 0.2) { lastAOI = tt; logger.aoi(tt, aoiBuf.capture()); }
+      if (aoiBuf && tt - lastAOI >= 0.2) { lastAOI = tt; if (simulated) logger.aoi(tt, aoiBuf.capture()); else aoiAt = tt; }
       if (tt - lastBackup > 15) { lastBackup = tt; logger.backup(); }
     }
     if (autopilot && autopilot.done && !ended && tTrial > 3) endTrial();
   }
   renderer.setAnimationLoop((tms) => {
-    const now = performance.now(), dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+    const now = performance.now(); if (webcamHands && !simSteps && now - lastT < 11) return;      // a 120 Hz screen: every other refresh, or the hands' networks get nothing done
+    const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
     try {
       if (simSteps) { for (let k = 0; k < simSteps && !ended; k++) step(1 / 60, tms, true); }
       else step(dt, tms, false);
@@ -245,8 +249,10 @@ async function start(cfg) {
     if (input && !ended) { const h = hands[input.active]; $('#hand-ind').textContent = `${h.side === 'L' ? 'left' : 'right'} hand${h.holding ? ` · holding ${h.holding.id}` : h.hover ? ` · ${h.hover.id}` : ''}`; }
     frameNo++;
     if (simSteps && (noRender ? shown : frameNo % 20 !== 1 && !ended)) return; // fast mode: simulate, render occasionally (render=0: only the first frame, so that slow software rendering does not stall a test)
-    try { if (composer && !renderer.xr.isPresenting) composer.render(); else renderer.render(scene, camera); }
-    catch (err) { if (composer) { composer = null; report('High-quality rendering failed and was switched off: ' + err.message); } else { report('Rendering failed: ' + err.message); } }
+    try { draw(); }
+    catch (err) { if (view) plainly(err.message); else report('Rendering failed: ' + err.message); }
+    if (aoiAt !== null) { const t = aoiAt; aoiAt = null; aoiBuf.later(view).then(stats => { if (stats) logger.aoi(t, stats); }).catch(err => console.warn('labelled picture:', err)); }
+    const change = view?.watch(now); if (change) world.bus.emit('picture', change);
     if (!shown) { shown = true; loading.hide(); }
   });
   // ---- calibration (with the scene already live), then start the trial ----

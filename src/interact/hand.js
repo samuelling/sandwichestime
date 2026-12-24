@@ -3,6 +3,7 @@
 // orientation, and an accumulated wrist roll (for unscrewing lids / flipping).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { SHADOW } from '../scene/view.js';
 
 export const BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
 
@@ -187,7 +188,7 @@ export class HandRig {
       this.forearm = new THREE.Mesh(fg, fm); this.forearm.scale.z = 0.74; this.forearm.castShadow = true; this.forearm.receiveShadow = true; this.forearm.frustumCulled = false;
       this.forearm.userData.noAOI = true; this.forearm.userData.isHand = this.side; this.forearm.visible = false; this.scene.add(this.forearm);
       mesh.material = this.mat; mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false;
-      mesh.userData.noAOI = true; mesh.userData.isHand = this.side;
+      mesh.userData.noAOI = true; mesh.userData.isHand = this.side; mesh.layers.enable(SHADOW); this.forearm.layers.enable(SHADOW);
       // bind-pose calibration
       const Pb = this.bones.map(b => b.position.clone()), Qb = this.bones.map(b => b.quaternion.clone());
       const Lb = Array.from({ length: 21 }, () => new THREE.Vector3());
@@ -230,7 +231,7 @@ class SkeletonRig {
   constructor(scene, side, mat) {
     this.joints = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), mat, 21);
     this.bones = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 10, 1, true), mat, BONES.length);
-    for (const m of [this.joints, this.bones]) { m.castShadow = true; m.frustumCulled = false; m.userData.noAOI = true; m.userData.isHand = side; m.visible = false; scene.add(m); }
+    for (const m of [this.joints, this.bones]) { m.castShadow = true; m.frustumCulled = false; m.userData.noAOI = true; m.userData.isHand = side; m.layers.enable(SHADOW); m.visible = false; scene.add(m); }
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3(); this._up = new THREE.Vector3(0, 1, 0);
   }
   set visible(v) { this.joints.visible = this.bones.visible = v; }
