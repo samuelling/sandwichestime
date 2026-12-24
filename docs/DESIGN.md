@@ -456,7 +456,10 @@ a fourth of the whole page at full speed.
 pinches and grabs, thresholds set from the same person's hands): v0.7 let go in the
 middle of 47% of them and closed by itself 35 times a minute; v0.9 let go in 1% (one of
 the 96) and never closed by itself in 1.4 minutes of open hands (basic: 6% and 1.5 a
-minute). A closing hand is recognised after 167 ms.
+minute). A closing hand is recognised after 167 ms. With the thresholds that the
+calibration poses really gave, in the ten clips above (57 pinches and grabs), none was
+missed, two were let go in the middle, and there were two false ones in 0.9 minutes of
+open hands. Other rules for setting the thresholds did no better than that.
 
 **Single photographs** of real hands (InterHand2.6M, three people, 790 photographs
 from angles a webcam would have): told apart from an open hand, a pinch scores 0.85
@@ -466,6 +469,22 @@ is chance), a fist 0.99 in all three. At the standard zero, before any calibrati
 contorted ones, but it is why the calibration asks for this person's own hands. The
 choice between versions of the reader, and its standard zero, were made looking at
 these photographs, so they are not an independent test.
+
+**The whole page at full speed.** Three of the rendered participants (two with the
+camera on the screen, one overhead) took the place of the webcam of the live page, 30
+pictures a second, in Chrome on a MacBook Pro (M6): calibration (28 to 30 s), then 9 s
+of work, twice each.
+
+| in the furnished kitchen | v0.8.2 | v0.9.3 |
+|---|---|---|
+| answers a second (both hands) | 4 to 6 | 30 |
+| age of an answer, from when the page got the picture | 370 to 410 ms | 12 to 13 ms (90th percentile 15 to 17) |
+| kitchen pictures a second | not recorded | 59 to 60 |
+
+The virtual hands were a median 5.6, 9.4 and 8.2 cm from where the participants' own
+movements should have taken them, which is 2 to 3.5 cm of real movement, as in the
+simulations above. (v0.8.2 was timed with a moving picture instead of a participant.) A
+real camera adds its own delay before the page gets the picture.
 
 The two datasets (both CC BY-NC 4.0) were used for measuring only, apart from the
 landmark offsets and the settings mentioned above. No pictures or recordings from them
