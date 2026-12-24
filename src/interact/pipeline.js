@@ -34,6 +34,8 @@ async function grab(url, onProgress) {
 // see each of these, which can take two seconds; this is how that happens before anyone is waiting. Also what they are timed on.
 const warmUp = async () => { try { return await createImageBitmap(await (await fetch(new URL('../../assets/warmup.jpg', import.meta.url))).blob()); } catch { const c = new OffscreenCanvas(640, 360); c.getContext('2d').fillRect(0, 0, 640, 360); return c.transferToImageBitmap(); } };
 const HANDS = [{ slot: 0, cx: 135, cy: 252, size: 190 }, { slot: 1, cx: 505, cy: 252, size: 190 }];      // where they are in it
+// Some browsers' graphics drivers never answer instead of failing: after `ms` that counts as a failure
+const within = (work, ms, what) => { let t; return Promise.race([work, new Promise((_, no) => { t = setTimeout(() => no(new Error(`${what} did not answer within ${ms / 1000} s`)), ms); })]).finally(() => clearTimeout(t)); };
 const quick = T => [...T].sort((a, b) => a - b)[T.length >> 2];      // the quicker runs: a graphics processor that was idle, or busy elsewhere for a moment, is slower at first
 
 // MediaPipe's hand finder and face tracker. Each is loaded twice where there is a graphics processor, once for it and once for
@@ -81,19 +83,23 @@ export class Pipeline {
   // points: 'auto' (RTMPose when this machine can run it fast enough), 'gpu', 'wasm' (however slow; for tests) or 'off'.
   // port(): gives a MessagePort to a worker that serves MediaPipe, or nothing where MediaPipe has to run here
   async init({ hands = true, face = false, faceEvery = 2, points = 'auto', mirrored = false, delegates, onNote = () => {}, port = null } = {}) {
-    Object.assign(this, { hands, faceEvery, mirrored, n: 0, since: 99, sinceFace: 99, late: null, last: { find: 0, face: 0 }, freeAt: 0, stats: { find: 0, points: 0, face: 0, total: 0 }, points: 'mediapipe', why: '' });
+    Object.assign(this, { hands, faceEvery, mirrored, n: 0, since: 99, sinceFace: 99, late: null, last: { find: 0, face: 0 }, freeAt: 0, stats: { find: 0, points: 0, face: 0, total: 0 }, points: 'mediapipe', why: '', patience: points === 'auto' ? 3000 : 600000 });
     const opts = { hands, face, delegates, onNote }; let ready;
-    if (port && hands && points !== 'off') { this.looker = new Remote(port()); ready = this.looker.init(opts).catch(e => { console.warn('MediaPipe worker not used:', e); return null; }); }      // loads while the landmark network does
+    if (port && hands && points !== 'off') { this.looker = new Remote(port()); ready = within(this.looker.init(opts), 120000, 'the MediaPipe worker').catch(e => { console.warn('MediaPipe worker not used:', e); return null; }); }      // loads while the landmark network does
     else { this.looker = new Looker(); ready = await this.looker.init(opts); }
     if (hands && points !== 'off') { try { await this.initPoints(points, onNote); } catch (e) { this.why = String(e.message || e).slice(0, 200); console.warn('landmark network not used:', e); this.net = null; } }
     ready = await ready; if (!ready) { this.looker = new Looker(); ready = await this.looker.init(opts); }
-    if (this.net && points === 'auto') await this.compare(); if (this.net && this.looker.apart) ready = await this.looker.choose(true);
+    if (this.net && points === 'auto') { try { await within(this.compare(), 20000, 'the finger tracker'); } catch (e) { this.why = String(e.message || e).slice(0, 200); this.net = this.direct = null; this.points = 'mediapipe'; } } if (this.net && this.looker.apart) ready = await this.looker.choose(true);
     this.warm?.close(); this.warm = null; this.delegate = ready.delegate; this.onGpu = ready.delegate === 'GPU'; return { delegate: this.delegate, points: this.points, ms: this.netMs ?? null, finderMs: this.finderMs ?? null, finder: ready.ms, direct: !!this.direct, why: this.why, apart: !!this.looker.apart };
   }
   async initPoints(points, onNote) {
-    const gpu = points !== 'wasm' && !!self.navigator?.gpu && !!(await self.navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null));
+    const gpu = points !== 'wasm' && !!self.navigator?.gpu && !!(await within(self.navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }), 8000, 'the graphics processor').catch(() => null));
     if (!gpu && points !== 'wasm') { this.why = 'this browser has no WebGPU'; return; }      // on the processor alone it takes 5 to 10 times too long
     onNote('Loading the finger tracker…'); const data = await grab(V('rtmpose/rtmpose_m_hand_fp16.tflite'), (a, b) => onNote(`Loading the finger tracker… ${Math.round(a / 1e6)} of ${Math.round(b / 1e6)} MB`));
+    // tried on a copy, so that a start given up on cannot come back later
+    const trial = Object.assign(Object.create(Pipeline.prototype), this), work = trial.startPoints(points, gpu, data, onNote); await (points === 'auto' ? within(work, 40000, 'the finger tracker') : work); Object.assign(this, trial);
+  }
+  async startPoints(points, gpu, data, onNote) {
     const L = await import(V('litert/litert.js')); this.L = L; self.Module = { locateFile: f => V('litert/wasm/' + f) };      // in a worker the runtime would look for its .wasm next to the worker script
     await L.loadLiteRt(V('litert/wasm/')); onNote('Starting the finger tracker…');
     this.cv = new OffscreenCanvas(2 * NET, NET); this.g = this.cv.getContext('2d', { willReadFrequently: false }); this.mk = new OffscreenCanvas(NET, NET); this.mg = this.mk.getContext('2d'); this.X = [0, 1].map(() => new Float32Array(3 * NET * NET));
@@ -133,7 +139,7 @@ export class Pipeline {
   // The landmark network on every crop, all at once; null if it could not answer. The picture has been read when this returns its promise.
   async look(img, w, h, crops) {
     try {
-      const got = this.direct ? await this.direct.run(img, w, h, crops) : await Promise.all(this.crop(img, crops).map(x => this.run(x))), nets = crops.map((c, i) => ({ slot: c.slot, ...decode(...got[i], c) }));
+      const got = await within(this.direct ? this.direct.run(img, w, h, crops) : Promise.all(this.crop(img, crops).map(x => this.run(x))), this.patience, 'the graphics processor').catch(e => { if (/within/.test(e.message)) this.dead = (this.dead || 0) + 3; throw e; }), nets = crops.map((c, i) => ({ slot: c.slot, ...decode(...got[i], c) }));
       this.dead = nets.length && nets.every(n => n.c.every(c => c === 0)) ? (this.dead || 0) + 1 : 0; if (!this.dead) return nets;
     } catch (e) { this.dead = (this.dead || 0) + 1; this.err = String(e?.message || e); }
     if (this.dead > 8) { this.net = this.direct = null; this.points = 'mediapipe'; this.why = 'the graphics processor stopped answering'; console.warn('landmark network dropped:', this.err || 'only zeros'); this.looker.choose(false); }      // carry on with MediaPipe's own points

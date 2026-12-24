@@ -302,8 +302,9 @@ properly returns zeros without any error, so at start-up it is first asked for a
 known answer, then timed in turn with MediaPipe. If the answer is wrong, if both hands
 take more than 45 ms and half as long again as MediaPipe, or if there is no WebGPU
 (older browsers, Safari before 26), MediaPipe's own points feed the same fit every
-frame, and the preview says "basic". The page also switches to that if the graphics
-processor stops answering on the way.
+frame, and the preview says "basic". The page also switches to that if the finger
+network has not started within 40 s of its download, or if the graphics processor stops
+answering on the way (three times 3 s).
 
 The answer describes the past: exposure, transfer and the networks typically take
 50 to 100 ms. The page (`present.js`) carries it forward to the present with the hand's
@@ -634,7 +635,10 @@ factor.
 ## Known limitations (v0.9)
 
 * Drawing and tracking have been timed on one computer with a graphics processor
-  (a MacBook Pro, in Chrome). `room=plain` is there if yours cannot keep up.
+  (a MacBook Pro, in Chrome). In Safari only the drawing, the calibration and the basic
+  tracker have been tried, in its engine without a graphics processor; how fast it is
+  there, and whether the finger network runs, is not known. `room=plain` is there if
+  your computer cannot keep up.
 * Room furniture is scenery: it cannot be grasped or moved, and you cannot
   walk to it (the body moves along the counter only).
 * The view through both windows is a flat picture, so it does not shift
