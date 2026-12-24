@@ -172,7 +172,7 @@ async function start(cfg) {
     try {
       view = new View(renderer, scene, camera, movers, { rich: cfg.quality, top: dots }); if (cfg.input === 'webcam') Object.assign(view, { share: 0.6, hands: () => vision.stats?.total }); movers.update(false);
       lap('controls'); await view.prepare((n, all) => loading.progress(n, all, `Preparing the graphics: ${n} of ${all}`)); lap('shaders'); loading.progress(1, 1, 'Trying out the graphics…');
-      meta.picture = params.get('pr') ? { pixelRatio: dots } : await view.tune(cfg.input === 'webcam' ? 7 : 12); if (params.get('pr')) view.render(false);
+      meta.picture = params.get('pr') ? { pixelRatio: dots } : await view.tune(cfg.input === 'webcam' ? 7 : 12); if (params.get('pr')) view.render(false); else if (!meta.picture.software) await view.around();
       if (!view.works()) plainly('the picture stayed black');
     } catch (err) { plainly(err.message); }
     if (vision) vision.paused = false; lap('picture');

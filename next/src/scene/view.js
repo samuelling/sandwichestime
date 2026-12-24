@@ -319,6 +319,13 @@ export class View extends Lamps {
     const ext = gl.getExtension('KHR_parallel_shader_compile'), all = r.info.programs.slice(); if (!ext) return;
     for (let k = 0; k < 2000; k++) { const n = all.filter(p => gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR)).length; say(n, all.length); if (n === all.length) return; await new Promise(ok => setTimeout(ok, 30)); }
   }
+  // Once round the room behind the loading screen. The first look in a new direction can take the driver half a second (pictures to
+  // move over, pipelines to build), and that should not happen when a participant turns the head.
+  async around() {
+    const { camera: c } = this, was = [c.position.clone(), c.quaternion.clone(), c.fov], turn = new THREE.Euler(); c.position.set(0, 1.5, 0.8); c.fov = 100; c.updateProjectionMatrix();
+    for (const yaw of [Math.PI / 2, Math.PI, -Math.PI / 2, 0]) { c.quaternion.setFromEuler(turn.set(-0.15, yaw, 0, 'YXZ')); c.updateMatrixWorld(true); this.render(false); this.r.getContext().flush(); await new Promise(ok => setTimeout(ok, 0)); }
+    c.position.copy(was[0]); c.quaternion.copy(was[1]); c.fov = was[2]; c.updateProjectionMatrix(); c.updateMatrixWorld(true);
+  }
   // Does it draw at all? A driver that cannot draw into the half-float picture does not say so but leaves it black.
   works() { if (!this.drawn) this.render(false); const t = new THREE.WebGLRenderTarget(32, 18), px = new Uint8Array(32 * 18 * 4); this.small(t); this.r.readRenderTargetPixels(t, 0, 0, 32, 18, px); t.dispose(); let s = 0; for (let i = 0; i < px.length; i += 4) s += px[i] + px[i + 1] + px[i + 2]; return s / (32 * 18 * 3) > 4; }
 
