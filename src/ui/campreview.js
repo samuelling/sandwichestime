@@ -65,7 +65,7 @@ export class CamPreview {
     const far = this.wh.mapping === 'upright' && S.find(s => s.seen && Math.abs(s.dist) > 0.45), basic = this.vision.info && !/rtmpose/.test(this.vision.info.points || '');
     const hs = this.head?.status(), htag = hs ? (!hs.enabled ? 'head off  ·  ' : !hs.seen ? 'head: no face  ·  ' : `head ${hs.yawDeg > 0 ? '◀' : hs.yawDeg < 0 ? '▶' : '·'}${Math.abs(hs.yawDeg)}°  ·  `) : '';
     this.stEl.textContent = htag + `${tag(S[0])}  ${tag(S[1])}  ·  ${this.wh.rate < 9.5 ? this.wh.rate.toFixed(1) : Math.round(this.wh.rate)} Hz${basic && !this.vision.isFake ? '  ·  basic' : ''}${far ? (far.dist > 0 ? '  ·  move back' : '  ·  move closer') : ''}`;
-    this.stEl.title = basic ? `Basic hand tracking: ${this.vision.info?.why || 'the finer finger tracker is not running'}. A browser with WebGPU (Chrome, Edge, Safari 26) tracks fingers better.` : `Finger tracker: ${this.vision.info?.ms ?? '?'} ms per hand`;
+    this.stEl.title = basic ? `Basic hand tracking: ${this.vision.info?.why || 'the finer finger tracker is not running'}. A browser with WebGPU (Chrome, Edge, Safari 26) tracks fingers better.` : `Finger tracker: ${this.vision.info?.ms ?? '?'} ms for both hands`;
     this.el.classList.toggle('lost', !S[0].seen && !S[1].seen);
   }
 }

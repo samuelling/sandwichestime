@@ -15,7 +15,6 @@ import { HandTracker, decode, toTensor, LINKS, NET } from './handtrack.js';
 import { readGrasp } from './grasp.js';
 
 const V = p => new URL('../../vendor/' + p, import.meta.url).href, now = () => performance.now();
-const mid = a => [...a].sort((x, y) => x - y)[a.length >> 1];
 
 // What the landmark network answers to a fixed pattern, at a dozen places in each of its two outputs. A graphics processor
 // that cannot run it properly returns zeros or nonsense without any error, so it is asked this first.
@@ -29,20 +28,26 @@ async function grab(url, onProgress) {
   const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
 }
 
+// A rendered person with the face and both hands in view. The networks prepare their graphics programs the first time they
+// see each of these, which can take two seconds; this is how that happens before anyone is waiting. Also what they are timed on.
+const warmUp = async () => { try { return await createImageBitmap(await (await fetch(new URL('../../assets/warmup.jpg', import.meta.url))).blob()); } catch { const c = new OffscreenCanvas(640, 360); c.getContext('2d').fillRect(0, 0, 640, 360); return c.transferToImageBitmap(); } };
+const quick = T => [...T].sort((a, b) => a - b)[T.length >> 2];      // the quicker runs: a graphics processor that was idle, or busy elsewhere for a moment, is slower at first
+
 // MediaPipe's hand finder and face tracker
 class Looker {
   async init({ hands = true, face = false, delegates = ['GPU', 'CPU'], onNote = () => {} }) {
     onNote('Loading the hand finder…'); const mp = await import(V('mediapipe/vision_bundle.mjs')), files = await mp.FilesetResolver.forVisionTasks(V('mediapipe/wasm'));
     const make = async (Cls, model, o, use = delegates) => { let err; for (const delegate of use) { try { const m = await Cls.createFromOptions(files, { baseOptions: { modelAssetPath: V('mediapipe/' + model), delegate }, runningMode: 'VIDEO', ...o }); this.delegate = delegate; return m; } catch (e) { err = e; console.warn(`MediaPipe ${delegate} failed`, e); } } throw err || new Error('could not start MediaPipe'); };
+    const warm = await warmUp(), blank = new OffscreenCanvas(640, 360); blank.getContext('2d').fillRect(0, 0, 640, 360);
     if (hands) {
-      const opts = { numHands: 2, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 }, file = 'models/hand_landmarker.task', blank = new OffscreenCanvas(640, 360); blank.getContext('2d').fillRect(0, 0, 640, 360);
-      const time = m => { const T = []; for (let i = 1; i < 6; i++) { const t = now(); m.detectForVideo(blank, i); T.push(now() - t); } return mid(T.slice(2)); };
+      const opts = { numHands: 2, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 }, file = 'models/hand_landmarker.task';
+      const time = m => { const T = []; for (let i = 1; i < 8; i++) { const t = now(); m.detectForVideo(warm, i); T.push(now() - t); } m.detectForVideo(blank, 9); return quick(T.slice(1)); };
       this.hands = await make(mp.HandLandmarker, file, opts); const ms = time(this.hands);
       // where the "graphics processor" is software (a virtual machine, a blocked driver), the plain processor is several times faster
-      if (this.delegate === 'GPU' && ms > 40 && delegates.includes('CPU')) { const other = await make(mp.HandLandmarker, file, opts, ['CPU']); if (time(other) < ms) { this.hands.close(); this.hands = other; delegates = ['CPU']; } else { other.close(); this.delegate = 'GPU'; } }
+      if (this.delegate === 'GPU' && ms > 60 && delegates.includes('CPU')) { const other = await make(mp.HandLandmarker, file, opts, ['CPU']); if (time(other) < 0.7 * ms) { this.hands.close(); this.hands = other; delegates = ['CPU']; } else { other.close(); this.delegate = 'GPU'; } }
     }
-    if (face) { onNote('Loading the face tracker…'); this.face = await make(mp.FaceLandmarker, 'models/face_landmarker.task', { numFaces: 1, outputFacialTransformationMatrixes: true }); }
-    return { delegate: this.delegate };
+    if (face) { onNote('Loading the face tracker…'); this.face = await make(mp.FaceLandmarker, 'models/face_landmarker.task', { numFaces: 1, outputFacialTransformationMatrixes: true }); for (let i = 1; i < 3; i++) this.face.detectForVideo(warm, i); this.face.detectForVideo(blank, 3); }
+    warm.close(); this.tms = 20; return { delegate: this.delegate };
   }
   // what: { hands, face }; t: when the picture was taken (s) -> { t, dets, face, ms }
   async look(img, t, what) {
@@ -70,16 +75,16 @@ class Remote {
 export class Pipeline {
   // points: 'auto' (RTMPose when this machine can run it fast enough), 'gpu', 'wasm' (however slow; for tests) or 'off'.
   // port(): gives a MessagePort to a worker that serves MediaPipe, or nothing where MediaPipe has to run here
-  async init({ hands = true, face = false, faceEvery = 2, points = 'auto', budget = 20, mirrored = false, delegates, onNote = () => {}, port = null } = {}) {
+  async init({ hands = true, face = false, faceEvery = 2, points = 'auto', mirrored = false, delegates, onNote = () => {}, port = null } = {}) {
     Object.assign(this, { hands, faceEvery, mirrored, n: 0, since: 99, sinceFace: 99, late: null, stats: { find: 0, points: 0, face: 0, total: 0 }, points: 'mediapipe', why: '' });
     const opts = { hands, face, delegates, onNote }; let ready;
     if (port && hands && points !== 'off') { this.looker = new Remote(port()); ready = this.looker.init(opts).catch(e => { console.warn('MediaPipe worker not used:', e); return null; }); }      // loads while the landmark network does
     else { this.looker = new Looker(); ready = await this.looker.init(opts); }
-    if (hands && points !== 'off') { try { await this.initPoints(points, budget, onNote); } catch (e) { this.why = String(e.message || e).slice(0, 200); console.warn('landmark network not used:', e); this.net = null; } }
+    if (hands && points !== 'off') { try { await this.initPoints(points, onNote); } catch (e) { this.why = String(e.message || e).slice(0, 200); console.warn('landmark network not used:', e); this.net = null; } }
     ready = await ready; if (!ready) { this.looker = new Looker(); ready = await this.looker.init(opts); }
-    this.delegate = ready.delegate; return { delegate: this.delegate, points: this.points, ms: this.netMs ?? null, why: this.why, apart: !!this.looker.apart };
+    this.delegate = ready.delegate; if (this.net && points === 'auto') await this.compare(); return { delegate: this.delegate, points: this.points, ms: this.netMs ?? null, finderMs: this.finderMs ?? null, why: this.why, apart: !!this.looker.apart };
   }
-  async initPoints(points, budget, onNote) {
+  async initPoints(points, onNote) {
     const gpu = points !== 'wasm' && !!self.navigator?.gpu && !!(await self.navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null));
     if (!gpu && points !== 'wasm') { this.why = 'this browser has no WebGPU'; return; }      // on the processor alone it takes 5 to 10 times too long
     onNote('Loading the finger tracker…'); const data = await grab(V('rtmpose/rtmpose_m_hand_fp16.tflite'), (a, b) => onNote(`Loading the finger tracker… ${Math.round(a / 1e6)} of ${Math.round(b / 1e6)} MB`));
@@ -87,10 +92,17 @@ export class Pipeline {
     await L.loadLiteRt(V('litert/wasm/')); onNote('Starting the finger tracker…');
     this.cv = new OffscreenCanvas(2 * NET, NET); this.g = this.cv.getContext('2d', { willReadFrequently: false }); this.mk = new OffscreenCanvas(NET, NET); this.mg = this.mk.getContext('2d'); this.X = [0, 1].map(() => new Float32Array(3 * NET * NET));
     this.net = await L.loadAndCompile(data, { accelerator: gpu ? 'webgpu' : 'wasm' }); this.selfTest = await wrongBy(x => this.run(x)); if (!(this.selfTest < 0.06)) { this.why = 'this graphics processor gives wrong answers'; this.net = null; return; }
-    // how long does it take here? A graphics processor that was idle needs a moment to get up to speed, so the quicker runs count
-    const T = [], t0 = now(); while (T.length < (gpu ? 8 : 1) || (gpu && T.length < 60 && now() - t0 < 300)) { const t = now(); await this.run(this.X[0]); T.push(now() - t); if (points === 'auto' && T.at(-1) > 10 * budget) break; }
-    this.netMs = +[...T].sort((a, b) => a - b)[T.length >> 2].toFixed(1); if (points === 'auto' && this.netMs > budget) { this.why = `the finger tracker needs ${Math.round(this.netMs)} ms per hand here`; this.net = null; return; }
+    // how long does it take for both hands?
+    const T = [], t0 = now(); while (T.length < (gpu ? 8 : 1) || (gpu && T.length < 40 && now() - t0 < 300)) { T.push(await this.both()); if (points === 'auto' && T.at(-1) > 400) break; }
+    this.netMs = +quick(T).toFixed(1); if (points === 'auto' && this.netMs > 400) { this.why = `the finger tracker needs ${Math.round(this.netMs)} ms for both hands here`; this.net = null; return; }
     this.points = gpu ? 'rtmpose (WebGPU)' : 'rtmpose (wasm)';
+  }
+  async both() { const t = now(); await Promise.all(this.X.map(x => this.run(x))); return now() - t; }
+  // Is it worth it here? The two trackers are timed in turn, so that a graphics processor that is busy elsewhere just now slows
+  // both alike. The finer one is used unless it is too slow to follow a hand and clearly slower than MediaPipe on its own.
+  async compare() {
+    const warm = await warmUp(), N = [], M = []; for (let i = 0; i < 6; i++) { N.push(await this.both()); const r = await this.looker.look(await createImageBitmap(warm), 0.03 + i / 1000, { hands: true }); if (r.ms?.find) M.push(r.ms.find); } warm.close();
+    const n = quick(N), m = M.length ? quick(M) : 1e9; this.netMs = +n.toFixed(1); this.finderMs = +m.toFixed(1); if (n > 45 && n > 1.5 * m) { this.why = `the finger tracker needs ${Math.round(n)} ms for both hands here, MediaPipe alone ${Math.round(m)}`; this.net = null; this.points = 'mediapipe'; }
   }
   async run(x) { const L = this.L, t = new L.Tensor(x, [1, 3, NET, NET]), out = await this.net.run(t), A = []; for (const o of out) { A.push(await o.data()); o.delete(); } t.delete?.(); return A; }
 
