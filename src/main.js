@@ -29,17 +29,38 @@ import { toast } from './util/util.js';
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 const form = $('#setup');
-// Phones and tablets: touch controls, the smaller pictures and the simpler way of drawing by default (URL parameters still override).
-const coarse = matchMedia('(pointer: coarse)').matches, small = Math.min(screen.width, screen.height) < 700;
+// A computer starts with webcam hands. Phones and tablets: touch controls, the smaller pictures and the simpler way of drawing. (URL parameters override both.)
+const coarse = matchMedia('(pointer: coarse)').matches, small = Math.min(screen.width, screen.height) < 700, val = e => (e.type === 'checkbox' ? e.checked : e.value);
+form.elements.input.value = 'webcam';
 if (coarse) { form.elements.input.value = 'touch'; form.elements.quality.checked = false; form.elements.saliency.checked = false; form.elements.detail.value = 'lite'; if (small) { form.elements.distractors.value = 'sparse'; form.elements.room.value = 'plain'; } }
+const usual = Object.fromEntries([...form.elements].filter(e => e.name).map(e => [e.name, val(e)]));
 for (const [k, v] of params) { const el = form.elements[k]; if (el) { if (el.type === 'checkbox') el.checked = v !== '0'; else { if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === v)) el.add(new Option(v, v)); el.value = v; } } }
+// The settings are folded away. The fold's own line says whose data this will be and what differs from the usual settings; the line under the button, how one works.
+const SAYS = { condition: '%', layout: '% layout', seed: 'seed %', distractors: 'distractors: %', gaze: 'gaze: %', room: '% room' };
+const HOW = {
+  webcam: ['You use your own hands, and the webcam follows them. A short calibration comes first. No video leaves this computer.', ...(coarse ? ['Use touch instead', 'touch'] : ['No webcam? Use the mouse', 'mouse'])],
+  mouse: ['Mouse and keyboard: point to move the hand, click to take hold and to let go.', 'Use your own hands, with the webcam', 'webcam'],
+  touch: ['Tap to take hold or to put down, drag to move the hand.'],
+  xr: ['In a headset, with your own hands: pinch or squeeze to take hold.'],
+};
+function describe() {
+  const E = form.elements, now = $('#settings .now'), how = $('#how'), [text, other, to] = HOW[E.input.value] || [''];
+  if (now) now.textContent = [E.participant.value.trim() || 'no participant ID', `session ${E.session.value || 1}`, ...Object.keys(SAYS).filter(k => val(E[k]) !== usual[k]).map(k => SAYS[k].replace('%', val(E[k])))].join(' · ');
+  if (!how) return; how.querySelector('span').textContent = text; const b = how.querySelector('button'); b.hidden = !other; b.textContent = other || ''; b.onclick = () => { E.input.value = to; describe(); };
+}
+describe(); form.addEventListener('input', describe); form.addEventListener('invalid', () => { $('#settings').open = true; }, true);      // (a field the browser objects to must be in sight)
 // ---- loading screen and visible errors: nothing should ever fail as a silent black screen ----
 const loadEl = $('#loading');
 const loading = {
   show(title) { loadEl.hidden = false; loadEl.classList.remove('err'); loadEl.querySelector('.t').textContent = title; },
   progress(done, total, note) { loadEl.querySelector('.bar i').style.width = `${total ? Math.round(100 * done / total) : 0}%`; loadEl.querySelector('.s').textContent = note ?? `${done} of ${total} files`; },
   hide() { if (!loadEl.classList.contains('err')) loadEl.hidden = true; },
-  fatal(msg) { loadEl.hidden = false; loadEl.classList.add('err'); loadEl.querySelector('.t').textContent = 'Could not start the kitchen'; loadEl.querySelector('.s').textContent = `${msg}\n\nReload to try again. If it keeps happening, send this message along.`; },
+  // a question with buttons (the first is the likelier answer); gives the number of the one pressed
+  ask(title, text, choices) {
+    loadEl.hidden = false; loadEl.classList.add('ask'); loadEl.querySelector('.t').textContent = title; loadEl.querySelector('.s').textContent = text; const row = document.createElement('div'); row.className = 'choices';
+    return new Promise(ok => { choices.forEach((c, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = c; if (i) b.className = 'ghost'; b.onclick = () => { row.remove(); loadEl.classList.remove('ask'); ok(i); }; row.append(b); }); loadEl.querySelector('.box').append(row); row.firstChild.focus(); });
+  },
+  fatal(msg) { $('#cam').srcObject?.getTracks().forEach(t => t.stop()); loadEl.hidden = false; loadEl.classList.add('err'); loadEl.querySelector('.t').textContent = 'Could not start the kitchen'; loadEl.querySelector('.s').textContent = `${msg}\n\nReload to try again. If it keeps happening, send this message along.`; },
 };
 const problems = [];
 function report(msg) {       // non-fatal: keep running, but say so on screen
@@ -60,6 +81,27 @@ function readConfig() {
   return c;
 }
 
+// ---- the camera: needed for webcam hands, webcam gaze and head tracking ----
+// head tracking from the webcam: on by default with webcam hands (head=auto), or asked for (head=webcam), never in a headset
+const wantsHead = cfg => cfg.input !== 'xr' && cfg.input !== 'autopilot' && (cfg.head === 'webcam' || ((cfg.head || 'auto') === 'auto' && cfg.input === 'webcam')), wantsCamera = cfg => cfg.input === 'webcam' || cfg.gaze === 'webcam' || wantsHead(cfg);
+const CAMERA_SAYS = {
+  NotAllowedError: ['The camera is blocked', 'Allow it for this page, next to the address at the top of the window, then try again. If it is allowed there, the computer may be blocking the browser: on a Mac, look in System Settings, Privacy & Security, Camera.'],
+  NotFoundError: ['No camera found', 'Plug one in, then try again.'],
+  NotReadableError: ['The camera is busy', 'Another program may be using it. Close that program, then try again.'],
+};
+let noCamera = null;      // why there was none, for the log
+// Whatever needs the camera goes through here. If it fails, the person hears why and chooses: try again, or go on without one (gives null).
+async function withCamera(cfg, act, what = 'The camera did not start') {
+  for (;;) {
+    try { if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser gives the camera only to pages opened over https, or from this computer (localhost).'); return await act(); }
+    catch (err) {
+      console.warn('camera:', err); const [title, text] = CAMERA_SAYS[err.name] || [what, String(err.message || err).slice(0, 300)];
+      if (await loading.ask(title, text, ['Try again', cfg.input !== 'webcam' ? 'Go on without it' : coarse ? 'Use touch instead' : 'Use the mouse instead']) === 0) { loading.show('Starting the camera…'); loading.progress(0, 1, ''); continue; }
+      noCamera = `${err.name}: ${err.message}`.slice(0, 200); if (cfg.input === 'webcam') cfg.input = coarse ? 'touch' : 'mouse'; if (cfg.gaze === 'webcam') cfg.gaze = 'none'; if (cfg.head === 'webcam') cfg.head = 'off'; return null;
+    }
+  }
+}
+
 // where the drawn arms come from: the shoulders below and beside the eyes
 const _eye = new THREE.Vector3(), _sh = [new THREE.Vector3(), new THREE.Vector3()], shoulderBelow = (eye, yaw, side) => { const v = _sh[side === 'L' ? 0 : 1].set(side === 'L' ? -0.20 : 0.20, -0.36, -0.03); return v.applyAxisAngle(THREE.Object3D.DEFAULT_UP, yaw).add(eye); };
 const headYaw = cam => { const d = new THREE.Vector3(0, 0, -1).transformDirection(cam.matrixWorld); return Math.atan2(-d.x, -d.z); };
@@ -68,6 +110,16 @@ async function start(cfg) {
   $('#landing').hidden = true;
   loading.show('Setting up the kitchen…'); loading.progress(0, 1, 'Starting…');
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));      // let the loading screen paint before the heavy work
+  // The camera first, while the click is fresh: the browser may ask the person, and without a camera there is a choice to make before anything is loaded
+  let vision = null;
+  if (wantsCamera(cfg)) {
+    if (params.get('fakecam') === '1') { vision = Vision.fake(); window.__fakeHands = r => vision.injectHands(r); window.__fakeFace = r => { vision.faceResult = r; }; }
+    else {
+      vision = new Vision($('#cam')); loading.show('Starting the camera…'); loading.progress(0, 1, 'If your browser asks, choose Allow. The video stays on this computer.');
+      if (!await withCamera(cfg, () => vision.ask(params.get('camera')))) vision = null;      // camera=: part of a camera's name
+      loading.show('Setting up the kitchen…'); loading.progress(0, 1, 'Starting…');
+    }
+  }
   const counts = new Map(), tick = m => (url, done, total) => { counts.set(m, [done, total]); let d = 0, t = 0; for (const [a, b] of counts.values()) { d += a; t += b; } loading.progress(d, t); };
   THREE.DefaultLoadingManager.onProgress = tick('default'); modelManager.onProgress = tick('models'); houseManager.onProgress = tick('house');
   const slow = setTimeout(() => { const el = loadEl.querySelector('.t'); if (!loadEl.hidden && !loadEl.classList.contains('err')) el.textContent = 'Still loading… (slow connection?)'; }, 25000);
@@ -102,28 +154,24 @@ async function start(cfg) {
   const body = new Body(); body.applyToCamera(camera);
 
   let meta = { participant: cfg.participant, session: cfg.session, condition: cfg.condition, layout: cfg.layout, seed: cfg.seed, distractors: cfg.distractors,
-    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.10.0' };
+    input: cfg.input, gaze: cfg.gaze, detail: cfg.detail || 'standard', endpoint: cfg.endpoint || null, userAgent: navigator.userAgent, screen: [innerWidth, innerHeight, devicePixelRatio], fovY: camera.fov, app: 'sandwichestime 0.10.1' };
   const logger = new Logger(meta); meta = logger.meta;      // the logger keeps its own copy: later additions (camera, aids, head, room) must go to that one
   logger.layout = { placements: L.placements, counterY: 0.91, room: room.placements };
   logger.task = taskDef;
   const monitor = new TaskMonitor(world, L.task, taskDef, cfg);
 
   // ---- inputs ----
-  let input = null, vision = null, xrHands = null, autopilot = null, webcamHands = null, headTracker = null;
-  // head tracking from the webcam: on by default with webcam hands (head=auto), or asked for (head=webcam), never in a headset
-  const headOn = cfg.input !== 'xr' && cfg.input !== 'autopilot' && (cfg.head === 'webcam' || ((cfg.head || 'auto') === 'auto' && cfg.input === 'webcam'));
+  let input = null, xrHands = null, autopilot = null, webcamHands = null, headTracker = null;
+  if (vision && !vision.isFake) {
+    loadEl.querySelector('.t').textContent = 'Starting the tracking…';
+    const got = await withCamera(cfg, () => vision.start({ hands: cfg.input === 'webcam', face: cfg.gaze === 'webcam' || wantsHead(cfg), faceEvery: cfg.gaze !== 'webcam' && cfg.input === 'webcam' ? 2 : 1, marks: cfg.gaze === 'webcam',
+      points: params.get('points') || 'auto', worker: params.get('worker') !== '0', onNote: text => loading.progress(1, 1, text) }), 'The tracking did not start');      // points= auto | gpu | wasm | off
+    if (got) meta.camera = got; else { vision.stop(); vision = null; }
+  }
+  Object.assign(meta, { input: cfg.input, gaze: cfg.gaze }); if (noCamera) meta.no_camera = noCamera; const headOn = wantsHead(cfg);
   if (cfg.input === 'mouse') input = new MouseInput(canvas, camera, world, hands, manip, body);
   if (cfg.input === 'touch') { input = new TouchInput(canvas, camera, world, hands, manip, body); toast('Tap to grab or put down · drag to move', 5000); setTimeout(() => $('#instruction').classList.add('dim'), 9000); }
   if (cfg.input === 'autopilot') { autopilot = new Autopilot(world, L.task, hands, manip, body, camera, cfg.seed); autopilot.speed = cfg.speed; }
-  if (cfg.input === 'webcam' || cfg.gaze === 'webcam' || headOn) {
-    if (params.get('fakecam') === '1') { vision = Vision.fake(); window.__fakeHands = r => vision.injectHands(r); window.__fakeFace = r => { vision.faceResult = r; }; }
-    else {
-      vision = new Vision($('#cam'));
-      loadEl.querySelector('.t').textContent = 'Starting the camera…';
-      meta.camera = await vision.start({ hands: cfg.input === 'webcam', face: cfg.gaze === 'webcam' || headOn, faceEvery: cfg.gaze !== 'webcam' && cfg.input === 'webcam' ? 2 : 1, marks: cfg.gaze === 'webcam',
-        camera: params.get('camera'), points: params.get('points') || 'auto', worker: params.get('worker') !== '0', onNote: text => loading.progress(1, 1, text) });      // camera=: part of a camera's name; points= auto | gpu | wasm | off
-    }
-  }
   let preview = null;
   if (cfg.input === 'webcam') {
     webcamHands = new WebcamHands(vision, hands, body, world.bus, new Reacher(camera, world, manip, body), { participant: cfg.participant, mapping: cfg.webcammap || 'counter' });
@@ -192,7 +240,7 @@ async function start(cfg) {
   function endTrial() {
     ended = true;
     logger.event('trial_end', { t: tTrial });
-    logger.stop();
+    logger.stop(); vision?.stop();      // (the camera is not needed for the report)
     const summary = monitor.summary(tTrial);
     logger.summary = { ...summary, handPath: { L: hands[0].path, R: hands[1].path } };
     logger.summary.quick = quickMetrics(logger, Object.keys(taskDef.task_objects));

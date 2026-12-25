@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Tests for the hand-control paths.
+"""Tests for the start screen and the hand-control paths.
 
+  start      the start screen as a person meets it: what is folded away, which hands it starts with,
+             and what happens when the camera is refused, missing or allowed (Chrome's test picture).
   synthetic  drives the controller with generated MediaPipe results (no camera): grasp, carry,
              press, dropouts, lid unscrewing, stepping. Deterministic.
   camera     feeds a video file to Chrome as a fake webcam and checks that MediaPipe starts,
@@ -247,12 +249,58 @@ async def touch(a):
     if errs: print(errs)
     print('PASS' if all(out.values()) else 'FAIL'); return all(out.values())
 
+async def start(a):
+    """The start screen: settings folded away, webcam hands on a computer, touch on a phone; and what happens when the camera is refused, missing, or allowed."""
+    quick = 'quality=0&saliency=0&pr=0.5&fast=1&render=0&room=plain&distractors=none&detail=lite'; out = {}
+    def check(k, ok, info=None): out[k] = bool(ok); print('  ok ' if ok else '  XX ', k, '' if ok or info is None else info, flush=True)
+    # stands in for navigator.mediaDevices.getUserMedia: refuses `n` times, then lets the browser's own (Chrome's test picture) through
+    refuse = lambda name, n=99: f"""(() => {{ let n = {n}; const real = MediaDevices.prototype.getUserMedia; window.__asked = 0;
+      MediaDevices.prototype.getUserMedia = async function (c) {{ window.__asked++; if (n-- > 0) throw new DOMException('test', '{name}'); return real.call(this, c); }}; }})()"""
+    look = """(() => { const f = document.querySelector('#setup'), E = f.elements, r = document.querySelector('#start').getBoundingClientRect(), b = document.querySelector('#how button');
+      return { hands: E.input.value, open: document.querySelector('#settings').open, id: E.participant.checkVisibility(), now: document.querySelector('#settings .now').textContent,
+        how: document.querySelector('#how span').textContent, link: b.hidden ? '' : b.textContent, inView: r.top >= 0 && r.bottom <= innerHeight }; })()"""
+    asks = "(() => { const e = document.querySelector('#loading'); return e.hidden ? null : { title: e.querySelector('.t').textContent, choices: [...e.querySelectorAll('.choices button')].map(b => b.textContent) }; })()"
+    on = 'window.__sandwich && window.__sandwich.logger && window.__sandwich.logger.recording'
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path=a.chrome, args=GL + ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'])
+        pg = await b.new_page(viewport={'width': 1280, 'height': 720}); await pg.goto(a.base); s = await pg.evaluate(look)
+        check('a computer starts with webcam hands', s['hands'] == 'webcam' and 'webcam' in s['how'], s)
+        check('the settings are folded away, the button is in view', not s['open'] and not s['id'] and s['inView'], s); check('the fold says whose data it will be', s['now'] == 'pilot01 · session 1', s['now'])
+        await pg.click('#how button'); s = await pg.evaluate(look); check('one click changes to the mouse', s['hands'] == 'mouse' and 'Mouse' in s['how'], s)
+        await pg.click('#how button'); s = await pg.evaluate(look); check('and back', s['hands'] == 'webcam', s)
+        await pg.click('#settings > summary'); await pg.fill('input[name=participant]', 'p07'); await pg.select_option('select[name=layout]', 'stored'); s = await pg.evaluate(look)
+        check('unfolded, the fields are there and the line follows them', s['open'] and s['id'] and s['now'] == 'p07 · session 1 · stored layout', s)
+        await pg.click('#settings > summary'); await pg.evaluate("document.querySelector('#setup').elements.session.value = 0"); await pg.click('#start'); await asyncio.sleep(0.3); s = await pg.evaluate(look); check('a field with a mistake unfolds instead of blocking the start silently', s['open'], s); await pg.close()
+        pg = await b.new_page(viewport={'width': 1280, 'height': 720}); await pg.goto(f"{a.base}?participant=p08&condition=tidy&seed=12&input=mouse"); s = await pg.evaluate(look)
+        check('a link can still set everything', s['hands'] == 'mouse' and s['now'] == 'p08 · session 1 · tidy · seed 12', s); await pg.close()
+        dev = dict(p.devices['iPhone 14']); dev.pop('default_browser_type', None); ctx = await b.new_context(**dev); pg = await ctx.new_page(); await pg.goto(a.base); s = await pg.evaluate(look)
+        check('a phone starts with touch', s['hands'] == 'touch' and not s['link'] and s['now'] == 'pilot01 · session 1', s); await ctx.close()
+
+        for name, title in (('NotAllowedError', 'The camera is blocked'), ('NotFoundError', 'No camera found')):
+            pg = await b.new_page(viewport={'width': 960, 'height': 600}); await pg.add_init_script(refuse(name)); await pg.goto(f'{a.base}?{quick}'); await pg.click('#start')
+            await pg.wait_for_selector('#loading .choices button', timeout=20000); q = await pg.evaluate(asks); early = await pg.evaluate("performance.getEntriesByType('resource').filter(r => r.name.includes('assets/')).length")
+            check(f'{name}: says so, and offers the mouse, before anything is loaded', q == {'title': title, 'choices': ['Try again', 'Use the mouse instead']} and early == 0, (q, early))
+            if a.shot: await pg.screenshot(path=a.shot.replace('.png', f'_{name}.png'))
+            await pg.click('#loading .choices button >> nth=0'); await pg.wait_for_function('window.__asked === 2', timeout=10000); await pg.wait_for_selector('#loading .choices button'); check(f'{name}: tries again when asked to', True)
+            if name == 'NotAllowedError':
+                await pg.click('#loading .choices button >> nth=1'); await pg.wait_for_function(on, timeout=240000)
+                m = await pg.evaluate("(() => { const S = window.__sandwich, m = S.logger.meta; return { input: m.input, head: m.head, asked: S.cfg.head, why: m.no_camera, webcam: !!S.webcamHands, loading: !document.querySelector('#loading').hidden, hands: S.hands.map(h => h.tracked), err: window.__errors || window.__problems || null }; })()")
+                check('the kitchen then starts with the mouse, and the log says why', m['input'] == 'mouse' and m['head'] == 'off' and m['asked'] == 'auto' and m['why'].startswith('NotAllowedError') and not m['webcam'] and not m['loading'] and not m['err'], m)
+            await pg.close()
+
+        pg = await b.new_page(viewport={'width': 960, 'height': 600}); await pg.add_init_script(refuse('NotReadableError', 1)); await pg.goto(f'{a.base}?{quick}'); await pg.click('#start'); await pg.wait_for_selector('#loading .choices button', timeout=20000)
+        await pg.click('#loading .choices button >> nth=0'); await pg.wait_for_function("window.__sandwich && window.__sandwich.webcamHands && !document.querySelector('#handcal').hidden", timeout=300000); m = await pg.evaluate("(() => { const S = window.__sandwich; return { input: S.logger.meta.input, cam: S.logger.meta.camera, live: S.vision.stream.getVideoTracks()[0].readyState, asked: window.__asked, why: S.logger.meta.no_camera ?? null }; })()")
+        check('allowed at the second try: the webcam runs and the calibration opens', m['input'] == 'webcam' and m['live'] == 'live' and m['asked'] == 2 and m['why'] is None and m['cam']['width'] > 0, m)
+        await pg.keyboard.press('Escape'); await pg.wait_for_function(on, timeout=60000); await pg.evaluate("window.__track = window.__sandwich.vision.stream.getVideoTracks()[0]; new Promise(r => setTimeout(r, 1500)).then(() => window.__sandwich.endTrial())"); await asyncio.sleep(2.5)
+        m = await pg.evaluate("({ track: window.__track.readyState, report: !document.querySelector('#report').hidden, err: window.__errors || window.__problems || null })"); check('the camera goes off when the sandwich is done', m['track'] == 'ended' and m['report'] and not m['err'], m); await b.close()
+    print('PASS' if all(out.values()) else 'FAIL'); return all(out.values())
+
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('which', choices=['synthetic', 'counter', 'head', 'calibration', 'room', 'filmed', 'camera', 'mouse', 'touch'])
+    ap = argparse.ArgumentParser(); ap.add_argument('which', choices=['start', 'synthetic', 'counter', 'head', 'calibration', 'room', 'filmed', 'camera', 'mouse', 'touch'])
     ap.add_argument('--base', default='http://localhost:8811/index.html'); ap.add_argument('--chrome', default=None); ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--video'); ap.add_argument('--clip', help='filmed: URL path of a clip folder'); ap.add_argument('--rate', type=float, default=1.0, help='filmed: play at this fraction of real speed'); ap.add_argument('--points', default='auto'); ap.add_argument('--shot'); ap.add_argument('--phase', default=None); ap.add_argument('--wait', type=float, default=6); ap.add_argument('--tone', default='neutral'); ap.add_argument("--limit", type=float, default=330); ap.add_argument('--webkit', action='store_true', help="filmed: in Safari's engine (playwright install webkit)"); ap.add_argument('--noworker', action='store_true', help='filmed: run the tracker in the page instead of a worker'); ap.add_argument('--view', default='front', choices=['front', 'overhead', 'side'], help='counter: where the camera stands')
     a = ap.parse_args()
-    sys.exit(0 if asyncio.run({'synthetic': synthetic, 'counter': counter, 'head': head, 'room': room, 'calibration': calibration, 'filmed': filmed, 'camera': camera, 'mouse': mouse, 'touch': touch}[a.which](a)) else 1)
+    sys.exit(0 if asyncio.run({'start': start, 'synthetic': synthetic, 'counter': counter, 'head': head, 'room': room, 'calibration': calibration, 'filmed': filmed, 'camera': camera, 'mouse': mouse, 'touch': touch}[a.which](a)) else 1)
 
 if __name__ == '__main__':
     main()

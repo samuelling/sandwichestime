@@ -287,6 +287,13 @@ counter turned 90° to stand upright in front of the camera. It is described
 after the counter mapping, and is kept for comparison. Both are fed by the same
 tracker, rebuilt in v0.8.
 
+Since v0.10.1 webcam hands are what a computer starts with (phones and tablets
+start with touch). The camera is therefore opened first, right after the click and
+before the kitchen loads. If it is refused, missing or busy, the page says which,
+and offers to try again or to go on with the mouse; the log then has
+`meta.input = "mouse"` and the reason in `meta.no_camera`. The camera is switched
+off when the trial ends.
+
 ### Following a hand
 
 A hand network looks at every frame afresh. Its image points are good; its 3D
@@ -710,7 +717,8 @@ factor.
 * With the camera at the top of a laptop screen, hands near the desk can drop out of
   the bottom of the picture; calibration says so and suggests tilting the screen
   back.
-* The landmark network adds about 39 MB to the first load of a webcam session.
+* The networks add about 42 MB to the first load of a webcam session, 29 MB of it
+  for the finger network and its runtime.
 * The headset path is untested on a device.
 * WebXR has no standard eye gaze, so headset sessions use the head ray. Eye gaze
   in a headset needs a vendor bridge, or an external tracker streaming into the

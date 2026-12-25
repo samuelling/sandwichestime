@@ -24,20 +24,23 @@ export class Vision {
     this.stream?.getTracks().forEach(t => t.stop()); this.stream = stream; const tr = stream.getVideoTracks()[0], s = tr.getSettings(); this.deviceId = s.deviceId; this.label = tr.label;
     // a camera that pans and zooms by itself to keep the face centred moves the hands' picture under the tracker
     this.framing = false; try { const c = tr.getCapabilities?.(); if (c?.faceFraming && s.faceFraming) { await tr.applyConstraints({ faceFraming: false }); this.framing = !!tr.getSettings().faceFraming; } } catch { /* cannot be switched off from here */ }
-    this.video.srcObject = stream; await this.video.play(); this.last = null; return s;
+    this.video.srcObject = stream; await this.video.play(); this.last = null; return this.settings = s;
   }
+  // the camera asked for by name, else the one last chosen on this computer, else the browser's choice. The browser may ask the person now
+  async ask(camera = null) { const list = camera ? await Vision.cameras() : [], byName = camera && list.find(d => d.id === camera || d.label.toLowerCase().includes(camera.toLowerCase())); return this.open(byName?.id ?? Vision.saved()?.id ?? null); }
   // switch to another camera (null: the browser's choice) and remember it on this computer
   async use(deviceId) { const s = await this.open(deviceId); try { localStorage.setItem(CAM_KEY, JSON.stringify({ id: this.deviceId, label: this.label })); } catch { /* storage unavailable */ } this.onCamera?.(this); return s; }
 
   // ---- start ----
   async start({ hands = false, face = false, faceEvery = 2, marks = false, camera = null, points = 'auto', worker = true, mirrored = false, onNote = () => {} } = {}) {
-    this.marks = marks; const list = camera ? await Vision.cameras() : [], byName = camera && list.find(d => d.id === camera || d.label.toLowerCase().includes(camera.toLowerCase()));
-    const s = await this.open(byName?.id ?? Vision.saved()?.id ?? null), opts = { hands, face, faceEvery, points, mirrored };
+    this.marks = marks; const s = this.stream ? this.settings : await this.ask(camera), opts = { hands, face, faceEvery, points, mirrored };
     this.info = null; if (worker && typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && typeof createImageBitmap === 'function') { try { this.info = { ...(await this.startWorker(opts, onNote)), where: 'worker' }; } catch (e) { console.warn('vision worker not used:', e); this.worker?.terminate(); this.helper?.terminate(); this.worker = this.helper = null; } }
     if (!this.info) { this.P = new Pipeline(); this.info = { ...(await this.P.init({ ...opts, onNote })), where: 'page' }; }
     this.delegate = this.info.delegate; this.ready = true; this.listen();
     return { width: s.width, height: s.height, frameRate: s.frameRate, label: this.label, delegate: this.delegate, points: this.info.points, points_ms: this.info.ms, points_why: this.info.why || null, points_direct: this.info.direct, finder_ms: this.info.finder, where: this.info.where };
   }
+  // done with it: the camera goes off (its light too) and the networks are let go
+  stop() { this.ready = false; this.next = null; this.stream?.getTracks().forEach(t => t.stop()); this.stream = this.video.srcObject = null; this.worker?.terminate(); this.helper?.terminate(); this.worker = this.helper = null; }
   startWorker(opts, onNote) {
     return new Promise((ok, no) => {
       const make = () => new Worker(new URL('./visionworker.js', import.meta.url)), W = this.worker = make(); W.onerror = e => no(new Error(e.message || 'worker failed'));
